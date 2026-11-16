@@ -1,21 +1,21 @@
 ## HANA-Lens v2026_11_16_01
 
-### Nameserver History — jetzt 1:1 zum Original-Viewer
-Die Nameserver-History-Ansicht ist nun eine getreue Nachbildung des originalen `ngx-hana-nameserver-history-viewer`:
-- Feste, KPI-spezifische Linienfarben wie im Original
-- Original-KPI-Bezeichnungen (Gruppe **Index Server**, „Database Used Memory", „Statements", „Active Versions" usw.)
-- Korrekte Einheiten (`MB/s`, `Sec/s`, `req/s`, `stm/s`, `col/s`, `ms`)
-- Y-Scale pro KPI nach Original-Logik (inkl. Swap-Mindestskala 100); Prozentwerte bei 100 % gekappt (Tooltip zeigt Originalwert)
-- Max/Average-Berechnung wie im Original (letzte Zeile ignoriert, zeitbezogene Mittelung, Tausendertrennung)
-- Titelzeile im Format `host - port ( start ~ end )`
-- References-Menü klappt direkt unter dem Button auf (mit Klapppfeil)
+### Nameserver History — now a faithful 1:1 of the original viewer
+The Nameserver History view is now a faithful reproduction of the original `ngx-hana-nameserver-history-viewer`:
+- Fixed, KPI-specific line colors matching the original
+- Original KPI names (group **Index Server**, "Database Used Memory", "Statements", "Active Versions", etc.)
+- Correct units (`MB/s`, `Sec/s`, `req/s`, `stm/s`, `col/s`, `ms`)
+- Per-KPI Y-Scale using the original logic (incl. swap minimum scale of 100); percentage values capped at 100% (tooltip shows the real value)
+- Max/Average computed as in the original (last line ignored, time-weighted averaging, thousands separator)
+- Title line in the format `host - port ( start ~ end )`
+- References menu now opens directly below the button (with a dropdown arrow)
 
-### Globale Suche im Menüband (neu)
-Suchfeld oben im blauen Band durchsucht alle strukturierten Seiten der aktiven Sitzung (HSI-Seiten, Konfiguration, Topology, Version History). Ergebnisse gruppiert nach Seite mit markiertem Treffer; **Doppelklick** springt zur Seite und hebt die Fundstelle hervor. Trace-/Runtime-Dump-Rohdaten sind ausgenommen (eigene Suche). Der aktive Sitzungsname wird im Platzhalter und in der Ergebnis-Kopfzeile angezeigt und beim Sitzungswechsel automatisch aktualisiert.
+### Global search in the menu bar (new)
+A search box in the top blue bar searches all structured pages of the active session (HSI pages, Configuration, Topology, Version History). Results are grouped by page with the match highlighted; **double-click** jumps to the page and highlights the hit. Raw trace / runtime-dump data is excluded (it has its own search). The active session name is shown in the placeholder and in the results header, and updates automatically when switching sessions.
 
 ### Design
-- SAP-Horizon ist das feste, einzige Design (Theme-Umschalter entfernt)
-- FSID-Sitzungs-Kopfzeilen im selben Dunkelblau wie HSI
+- SAP Horizon is now the single, fixed theme (theme toggle removed)
+- FSID session headers use the same dark blue as HSI
 
 ### Fixes
-- `start.sh` mit Unix-Zeilenenden (startet jetzt sauber unter macOS/Linux)
+- `start.sh` now uses Unix line endings (starts cleanly on macOS/Linux)
