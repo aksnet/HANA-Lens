@@ -1,0 +1,4 @@
+# Force LF line endings for shell scripts on all platforms (prevents CRLF on Windows checkout)
+*.sh text eol=lf
+*.command text eol=lf
+build.sh text eol=lf
