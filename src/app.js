@@ -1,5 +1,5 @@
 // PLACEHOLDER - PART 1: PARSER
-const APP_VERSION = '2026_11_30_13'
+const APP_VERSION = '2026_12_03_07'
 const MACHINE_KEYS = new Set(['async_io_limit','build_version','clocksource.current_clocksource','cpu_clock','cpu_cores','cpu_flags','cpu_manufacturer','cpu_model','cpu_sockets','cpu_summary','cpu_threads','hw_manufacturer','hw_model','kernel.numa_balancing','kernel.shmall','kernel.shmmax','kernel.shmmni','kernel.transparent_hugepage.enabled','mem_phys','mem_swap','memory_map_area_limit','open_file_limit','os_cpe_name','os_kernel_version','os_name','os_ppms_name','os_rlimit_nofile','os_user','platform','sap_retrieval_path','sap_retrieval_path_shared','sid','sapsystem','start_time','timezone_base_name','timezone_dst_name','timezone_name','timezone_offset','timezone_tz_name','topology_mem_info','topology_mem_type'])
 const NETWORK_KEYS = new Set(['net_domain','net_hostnames','net_ip_addresses','net_nameserver_bindings','net_port_ephemeral_max_count','net_port_ranges','net_port_unreserved_ranges','net_publicname','net_publicports','net_realhostname','net.core.somaxconn','net.ipv4.tcp_max_syn_backlog','net.ipv4.tcp_rmem','net.ipv4.tcp_syn_retries','net.ipv4.tcp_timestamps','net.ipv4.tcp_tw_recycle','net.ipv4.tcp_tw_reuse','net.ipv4.tcp_window_scaling','net.ipv4.tcp_wmem'])
 
@@ -3545,11 +3545,15 @@ function showSettingsPanel(activeSection){
   openFolderBtn.onmouseenter=()=>{openFolderBtn.style.opacity='1'}
   openFolderBtn.onmouseleave=()=>{openFolderBtn.style.opacity='0.6'}
   pathEl.appendChild(pathText);pathEl.appendChild(openFolderBtn)
-  invoke('get_settings_path').then(p=>{
+  const _applySettingsPath=p=>{
+    if(!p)return
+    window._settingsPath=p
     pathText.textContent='Settings file: '+p
     const folder=p.replace(/[/\\][^/\\]+$/,'')
     openFolderBtn.onclick=()=>invoke('open_folder',{path:folder}).catch(()=>{})
-  }).catch(()=>{})
+  }
+  if(window._settingsPath) _applySettingsPath(window._settingsPath)
+  invoke('get_settings_path').then(_applySettingsPath).catch(()=>{})
   saveBtn.onclick=()=>{
     const titles=(s.reports||[]).filter(r=>r.title).map(r=>r.title.toLowerCase())
     if(titles.length!==new Set(titles).size){
@@ -3608,7 +3612,28 @@ function showSettingsPanel(activeSection){
       }
     }catch(e){statusEl.textContent='✗ Import failed: '+e;statusEl.style.color='#C50F1F'}
   }
-  footer.appendChild(saveBtn);footer.appendChild(cancelBtn);footer.appendChild(exportBtn);footer.appendChild(importBtn);footer.appendChild(statusEl);footer.appendChild(pathEl)
+  const backupBtn=document.createElement('button')
+  backupBtn.textContent='📦 Backup All'
+  backupBtn.title='Copy all settings .json files to a versioned subfolder'
+  backupBtn.style.cssText='height:32px;padding:0 14px;background:#fff;color:#323130;border:1px solid #C8C6C4;border-radius:2px;font-size:13px;cursor:pointer;font-family:inherit;'
+  backupBtn.onclick=async()=>{
+    backupBtn.disabled=true;statusEl.textContent='';statusEl.style.color=''
+    try{
+      const dest=await invoke('backup_settings',{version:APP_VERSION})
+      const folderName=dest.replace(/.*[/\\]/,'')
+      statusEl.innerHTML=''
+      statusEl.style.color='#107C10'
+      const _t=document.createElement('span');_t.textContent='✓ Backup: '
+      const _n=document.createElement('span');_n.style.cssText='font-family:monospace;font-size:11px;';_n.textContent=folderName
+      const _ob=document.createElement('button');_ob.textContent='📂';_ob.title='Open backup folder'
+      _ob.style.cssText='font-size:10px;padding:1px 6px;background:transparent;border:1px solid #C8C6C4;border-radius:2px;cursor:pointer;color:#605E5C;line-height:1.5;margin-left:4px;'
+      _ob.onclick=()=>invoke('open_folder',{path:dest}).catch(()=>{})
+      statusEl.appendChild(_t);statusEl.appendChild(_n);statusEl.appendChild(_ob)
+      setTimeout(()=>{statusEl.innerHTML='';statusEl.style.color=''},8000)
+    }catch(e){statusEl.textContent='✗ Backup failed: '+e;statusEl.style.color='#C50F1F'}
+    finally{backupBtn.disabled=false}
+  }
+  footer.appendChild(saveBtn);footer.appendChild(cancelBtn);footer.appendChild(exportBtn);footer.appendChild(importBtn);footer.appendChild(backupBtn);footer.appendChild(statusEl);footer.appendChild(pathEl)
   content.appendChild(footer)
 
   showSec(activeSection)
@@ -3813,6 +3838,8 @@ function buildFsidGroup(s){
 }
 
 function activateNavItem(sid,panelKey){
+  // clean up any active trace ctrl-selection when navigating away
+  document.getElementById('trace-file-wrap')?._ctrlSelCleanup?.()
   // Save trace explorer scroll position — only when trace explorer is the active panel
   if(activePanel==='traceexplorer' && traceExplState && traceExplState.sid===activeFsidId){
     const list=document.querySelector('#panel-traceexplorer .trace-list')
@@ -4007,6 +4034,8 @@ function fsidCtxRemove(){
 
 // ── activateNav: renders content for the active session ───────────────────
 async function activateNav(clickedItem,panelKey){
+  // clean up any active trace ctrl-selection when leaving trace panel
+  document.getElementById('trace-file-wrap')?._ctrlSelCleanup?.()
   // hide HSI panel when switching to a regular FSID panel
   const hsiPanel=document.getElementById('panel-hsi')
   if(hsiPanel){hsiPanel.style.display='none';hsiPanel.classList.remove('active')}
@@ -4788,6 +4817,16 @@ async function traceShowFileView(s){
   _bmCopyBtn.textContent='📋 Bookmarks'
   _bmCopyBtn.onclick=traceCopyBookmarks
   fh.navDown.after(_bmCopyBtn)
+  // ⓘ Selection-help tooltip (singleton, reused across re-renders)
+  let _infoTip=document.getElementById('_trace-info-tip')
+  if(!_infoTip){_infoTip=document.createElement('div');_infoTip.id='_trace-info-tip';_infoTip.style.cssText='display:none;position:fixed;z-index:9999;background:#323130;color:#fff;border-radius:4px;padding:8px 12px;font-size:11px;line-height:1.5;max-width:320px;box-shadow:0 2px 8px rgba(0,0,0,0.3);pointer-events:none;';document.body.appendChild(_infoTip)}
+  _infoTip.textContent='To select lines or ranges, hold the Ctrl (or ⌘ Command on Mac) key and click lines with the mouse. To select a range, hold the mouse button and drag over the area you want to select.'
+  const _infoBtn=document.createElement('span')
+  _infoBtn.textContent='ⓘ'
+  _infoBtn.style.cssText='cursor:default;font-size:14px;color:#605E5C;padding:2px 5px;user-select:none;'
+  _infoBtn.onmouseenter=()=>{const r=_infoBtn.getBoundingClientRect();_infoTip.style.left=Math.min(r.left,window.innerWidth-330)+'px';_infoTip.style.top=(r.bottom+4)+'px';_infoTip.style.display='block'}
+  _infoBtn.onmouseleave=()=>{_infoTip.style.display='none'}
+  _bmCopyBtn.after(_infoBtn)
   try{
     const filePath=vf.handle?._path
     if(filePath&&window.__TAURI__?.core?.invoke){
@@ -4925,12 +4964,14 @@ function _traceAppendRemainingChunks(list,vf,fromLine){
 
 const _TRACE_CHUNK=500
 const _TRACE_LH=15
-const _TRACE_MAX_LINES=2_200_000  // raised; warn via infoText near browser scroll-height limits
+const _TRACE_MAX_LINES=1_000_000  // page size for large-file pagination
 function traceCreateChunk(lines,startIdx,showNums,opts){
   const searchTerms=opts?.searchTerms||[]
   const bookmarks=opts?.bookmarks||null
   const onBMToggle=opts?.onBookmarkToggle||null
   const cv=document.createElement('div')
+  cv.dataset.start=startIdx
+  cv.dataset.count=lines.length
   cv.style.cssText=`display:flex;min-width:100%;`
   if(showNums){
     const numsWrap=document.createElement('div')
@@ -5475,14 +5516,34 @@ function _addSelectionConstraint(list,wrapper){
 
 function _addCtrlMultiSel(list,wrapper,vf){
   if(!vf._ctrlSelRanges)vf._ctrlSelRanges=[]
-  wrapper.style.position='relative'
+  // Fixed overlay in document.body — avoids position:sticky unreliability inside
+  // flex+overflow containers, and avoids large absolute CSS pixel values that
+  // Chrome's compositor stops rendering above ~8.4M px (2^23).
+  // All highlight positions are viewport coordinates from getBoundingClientRect.
   const overlay=document.createElement('div')
-  overlay.style.cssText='position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:2;'
-  wrapper.appendChild(overlay)
+  overlay.style.cssText='position:fixed;top:0;left:0;width:0;height:0;overflow:visible;pointer-events:none;z-index:9997;'
+  document.body.appendChild(overlay)
 
-  function _lc(){return vf._jsDisplayLines?.length||(vf._displayOrigIndices?vf._displayOrigIndices.length:vf._lineCount)||1}
+  function _lc(){
+    if(vf._jsDisplayLines?.length)return vf._jsDisplayLines.length
+    if(vf._displayOrigIndices)return vf._displayOrigIndices.length
+    const off=vf._lineOffset||0
+    return Math.min(vf._lineCount-off,_TRACE_MAX_LINES)
+  }
 
   function _lineFromEvent(e){
+    let el=document.elementFromPoint(e.clientX,e.clientY)
+    while(el&&el.parentElement!==wrapper)el=el.parentElement
+    if(el&&el.parentElement===wrapper&&el.dataset.start!=null){
+      const cr=el.getBoundingClientRect()
+      const lineInChunk=Math.max(0,Math.floor((e.clientY-cr.top)/_TRACE_LH))
+      const rawStart=parseInt(el.dataset.start)
+      const lo=vf._lineOffset||0
+      // Rust-backed segment: cv divs carry original-file indices (rawStart >= lo > 0).
+      // Placeholder divs and JS-path cv divs carry display indices (rawStart < lo, or lo===0).
+      const displayStart=lo>0&&rawStart>=lo?rawStart-lo:rawStart
+      return Math.max(0,Math.min(_lc()-1,displayStart+lineInChunk))
+    }
     const wr=wrapper.getBoundingClientRect()
     return Math.max(0,Math.min(_lc()-1,Math.floor((e.clientY-wr.top-8)/_TRACE_LH)))
   }
@@ -5498,9 +5559,19 @@ function _addCtrlMultiSel(list,wrapper,vf){
   function _renderOverlay(){
     const ranges=[...vf._ctrlSelRanges];if(_curDrag)ranges.push(_curDrag)
     overlay.innerHTML=''
+    // wr.top is large-negative at deep scroll, but (8 + start*15 + wr.top) is
+    // always a small viewport-relative number — exact in float64 arithmetic.
+    const lr=list.getBoundingClientRect()
+    const wr=wrapper.getBoundingClientRect()
     for(const{start,end}of ranges){
+      const lineTop=8+start*_TRACE_LH+wr.top  // viewport y of line
+      const lineBot=lineTop+(end-start+1)*_TRACE_LH
+      // Clip to the list's visible area
+      const visTop=Math.max(lineTop,lr.top)
+      const visBot=Math.min(lineBot,lr.bottom)
+      if(visTop>=visBot)continue
       const h=document.createElement('div')
-      h.style.cssText=`position:absolute;left:0;right:0;top:${8+start*_TRACE_LH}px;height:${(end-start+1)*_TRACE_LH}px;background:rgba(0,120,212,0.15);border-left:3px solid rgba(0,120,212,0.5);pointer-events:none;`
+      h.style.cssText=`position:absolute;left:${lr.left}px;width:${lr.width}px;top:${visTop}px;height:${visBot-visTop}px;background:rgba(0,120,212,0.15);border-left:3px solid rgba(0,120,212,0.5);pointer-events:none;`
       overlay.appendChild(h)
     }
     const total=vf._ctrlSelRanges.reduce((s,r)=>s+(r.end-r.start+1),0)
@@ -5555,18 +5626,22 @@ function _addCtrlMultiSel(list,wrapper,vf){
   }
   const onKD=async e=>{
     if(e.key==='c'&&e.ctrlKey&&vf._ctrlSelRanges.length){e.preventDefault();await _doCopy()}
-    else if(e.key==='Escape'&&vf._ctrlSelRanges.length){vf._ctrlSelRanges=[];_dragStart=null;_curDrag=null;_renderOverlay()}
+    else if(e.key==='Escape'){vf._ctrlSelRanges=[];_dragStart=null;_curDrag=null;_renderOverlay()}
   }
+  const onScroll=()=>{if(vf._ctrlSelRanges.length||_curDrag)_renderOverlay()}
   wrapper.addEventListener('mousedown',onMD)
   document.addEventListener('mousemove',onMM)
   document.addEventListener('mouseup',onMU)
   document.addEventListener('keydown',onKD)
+  list.addEventListener('scroll',onScroll)
   if(vf._ctrlSelRanges.length)_renderOverlay()
   wrapper._ctrlSelCleanup=()=>{
     wrapper.removeEventListener('mousedown',onMD)
     document.removeEventListener('mousemove',onMM)
     document.removeEventListener('mouseup',onMU)
     document.removeEventListener('keydown',onKD)
+    list.removeEventListener('scroll',onScroll)
+    overlay.remove()
     document.getElementById('_tcs-badge')?.remove()
   }
 }
@@ -5593,6 +5668,7 @@ async function traceRenderFromLines(list,vf){
   document.getElementById('trace-file-wrap')?._ctrlSelCleanup?.()
   document.getElementById('trace-file-wrap')?.remove()
   document.getElementById('trace-h-scroll-proxy')?.remove()
+  document.querySelectorAll('.trace-seg-nav').forEach(el=>el.remove())
   vf._ctrlSelRanges=[]
   const _lmb=document.getElementById('trace-load-more-btn');if(_lmb){_lmb.style.display='none';_lmb.style.color='#0078D4';_lmb.style.borderColor='#0078D4'}
   if(vf._traceObserver){vf._traceObserver.disconnect();vf._traceObserver=null}
@@ -5638,14 +5714,25 @@ async function traceRenderFromLines(list,vf){
 
     vf._displayOrigIndices=displayIndices
     const rawDisplayCount=displayIndices?displayIndices.length:vf._lineCount
-    // Cap very large unfiltered files: browser scroll-height limit would cause rendering artefacts
-    const _lineOffset=(!displayIndices&&rawDisplayCount>_TRACE_MAX_LINES)?rawDisplayCount-_TRACE_MAX_LINES:0
-    const displayCount=rawDisplayCount-_lineOffset
+    // Cap very large unfiltered files: browser scroll-height limit (~33M px = ~2.2M lines at 15px)
+    // vf._traceSegmentOffset: user-chosen start line; undefined = auto (show last N lines)
+    const _autoOffset=!displayIndices&&rawDisplayCount>_TRACE_MAX_LINES
+    const _lineOffset=_autoOffset
+      ?(vf._traceSegmentOffset!==undefined
+        ?Math.max(0,Math.min(rawDisplayCount-_TRACE_MAX_LINES,vf._traceSegmentOffset))
+        :rawDisplayCount-_TRACE_MAX_LINES)
+      :0
+    const displayCount=Math.min(rawDisplayCount-_lineOffset,_TRACE_MAX_LINES)
+    const _linesBelow=rawDisplayCount-_lineOffset-displayCount
     vf._lineOffset=_lineOffset
     const totalStr=vf._lineCount.toLocaleString()
-    const _nearLimit=!displayIndices&&displayCount*_TRACE_LH>28_000_000  // >28M px → warn
-    let infoText=_lineOffset>0
-      ?`⚠ Showing last ${displayCount.toLocaleString()} of ${totalStr} lines`
+    const totalPages=_autoOffset?Math.ceil(rawDisplayCount/_TRACE_MAX_LINES):1
+    const currentPage=_autoOffset?(_linesBelow===0?totalPages:Math.floor(_lineOffset/_TRACE_MAX_LINES)+1):1
+    const pageStart=_lineOffset+1
+    const pageEnd=_lineOffset+displayCount
+    const _nearLimit=!displayIndices&&displayCount*_TRACE_LH>28_000_000
+    let infoText=_autoOffset
+      ?`Page ${currentPage} of ${totalPages}`
       :(_nearLimit?`⚠ ${displayCount.toLocaleString()} lines (large file — scroll may be imprecise)`
       :(displayIndices?`${displayCount.toLocaleString()} / ${totalStr} lines`:`${totalStr} lines`))
     const mCount=vf._termMatchLines.length
@@ -5665,7 +5752,7 @@ async function traceRenderFromLines(list,vf){
     const showNums=true
     const wrapper=document.createElement('div')
     wrapper.id='trace-file-wrap'
-    wrapper.style.cssText='display:flex;flex-direction:column;align-items:flex-start;overflow-x:auto;margin:8px 14px;padding:8px 0;background:#F8F8F7;border:1px solid #EDEBE9;border-radius:2px;'
+    wrapper.style.cssText='display:flex;flex-direction:column;align-items:flex-start;overflow-x:auto;margin:8px 14px;padding:8px 0;background:#F8F8F7;border:1px solid #EDEBE9;border-radius:2px;user-select:none;'
     const opts={searchTerms:terms,bookmarks:vf._bookmarks||null,onBookmarkToggle:traceToggleBookmark}
     const p=vf._path  // capture for closures
 
@@ -5704,12 +5791,45 @@ async function traceRenderFromLines(list,vf){
       req.then(lines=>{if(ph.isConnected)ph.replaceWith(traceCreateChunk(lines,lo+cs,showNums,opts))}).catch(()=>{})
     }
 
+    // ── Page navigation bars ──────────────────────────────────────────────────
+    const _navBtn=(label,page,enabled)=>{
+      const b=document.createElement('button')
+      b.textContent=label
+      b.style.cssText='font-size:11px;padding:2px 7px;cursor:pointer;border:1px solid #aaa;border-radius:3px;background:#fff;white-space:nowrap;'
+      if(!enabled){b.disabled=true;b.style.opacity='0.4'}
+      else b.onclick=()=>{
+        vf._traceSegmentOffset=page===totalPages?undefined:(page-1)*_TRACE_MAX_LINES
+        traceRenderFromLines(list,vf)
+      }
+      return b
+    }
+    const _makePageNav=(styleCss)=>{
+      const bar=document.createElement('div')
+      bar.className='trace-seg-nav'
+      bar.style.cssText=styleCss
+      bar.appendChild(_navBtn('⬆ Page 1',1,currentPage>1))
+      bar.appendChild(_navBtn('◀ Prev',currentPage-1,currentPage>1))
+      const lbl=document.createElement('span')
+      lbl.style.cssText='white-space:nowrap;flex-shrink:0;'
+      lbl.textContent=`Page ${currentPage} of ${totalPages} · lines ${pageStart.toLocaleString()}–${pageEnd.toLocaleString()} of ${totalStr}`
+      bar.appendChild(lbl)
+      bar.appendChild(_navBtn('Next ▶',currentPage+1,currentPage<totalPages))
+      bar.appendChild(_navBtn('Last ▶▶',totalPages,currentPage<totalPages))
+      return bar
+    }
+    // Top nav: injected into sticky header → stays visible while scrolling
+    if(_autoOffset){
+      const stickyHdr=document.getElementById('trace-sticky-hdr')
+      if(stickyHdr)stickyHdr.appendChild(_makePageNav('background:#FFF4CE;border-top:1px solid #EDEBE9;padding:4px 14px;font-size:11px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0;'))
+    }
     list.appendChild(wrapper)
+    // Bottom nav: at end of content (only visible when scrolled to end)
+    if(_linesBelow>0)list.appendChild(_makePageNav('background:#FFF4CE;border:1px solid #E8A735;border-radius:3px;margin:2px 14px 6px;padding:5px 10px;font-size:11px;display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;'))
     _addTraceHScrollProxy(list,wrapper)
     _addSelectionConstraint(list,wrapper)
     _addCtrlMultiSel(list,wrapper,vf)
     vf._jsDisplayLines=null
-    if(_lineOffset>0)requestAnimationFrame(()=>{list.scrollTop=list.scrollHeight})
+    if(_lineOffset>0&&vf._traceSegmentOffset===undefined)requestAnimationFrame(()=>{list.scrollTop=list.scrollHeight})
     return
   }
 
@@ -5770,7 +5890,7 @@ async function traceRenderFromLines(list,vf){
   const showNums=true
   const wrapper=document.createElement('div')
   wrapper.id='trace-file-wrap'
-  wrapper.style.cssText='display:flex;flex-direction:column;align-items:flex-start;overflow-x:auto;margin:8px 14px;padding:8px 0;background:#F8F8F7;border:1px solid #EDEBE9;border-radius:2px;'
+  wrapper.style.cssText='display:flex;flex-direction:column;align-items:flex-start;overflow-x:auto;margin:8px 14px;padding:8px 0;background:#F8F8F7;border:1px solid #EDEBE9;border-radius:2px;user-select:none;'
   const opts={searchTerms:terms,bookmarks:vf._bookmarks||null,onBookmarkToggle:traceToggleBookmark}
   const getLines=origIndices?()=>displayLines:()=>vf._lines
   const observer=new IntersectionObserver((entries)=>{
@@ -8230,6 +8350,7 @@ async function renderHsiReport(container, report, s){
                         const txt2 = await fObj2.text()
                         const hits2 = txt2.split('\n').filter(l=>{ const ll=l.toLowerCase(); return srTermsLower.some(t=>ll.includes(t)) })
                         if(hits2.length){
+                          wrapEl.style.cssText = 'padding:2px 0;'
                           wrapEl.innerHTML = `<div style="font-size:10px;color:#605E5C;font-weight:600;margin:4px 0 2px;">📄 ${escHtml(part.name)} — ${hits2.length} match${hits2.length===1?'':'es'}</div><div style="font-family:Consolas,monospace;font-size:10px;background:#F3F2F1;border-radius:2px;padding:4px 8px;white-space:pre-wrap;word-break:break-all;max-height:300px;overflow-y:auto;">${hits2.map(l=>hlLineMulti(l,srTerms)).join('\n')}</div>`
                         }else{
                           wrapEl.innerHTML = `<span style="color:#A19F9D;font-size:10px;">📄 ${escHtml(part.name)} — No matches found.</span>`
