@@ -1,5 +1,5 @@
 // PLACEHOLDER - PART 1: PARSER
-const APP_VERSION = '2026_12_03_07'
+const APP_VERSION = '2026_12_03_08'
 const MACHINE_KEYS = new Set(['async_io_limit','build_version','clocksource.current_clocksource','cpu_clock','cpu_cores','cpu_flags','cpu_manufacturer','cpu_model','cpu_sockets','cpu_summary','cpu_threads','hw_manufacturer','hw_model','kernel.numa_balancing','kernel.shmall','kernel.shmmax','kernel.shmmni','kernel.transparent_hugepage.enabled','mem_phys','mem_swap','memory_map_area_limit','open_file_limit','os_cpe_name','os_kernel_version','os_name','os_ppms_name','os_rlimit_nofile','os_user','platform','sap_retrieval_path','sap_retrieval_path_shared','sid','sapsystem','start_time','timezone_base_name','timezone_dst_name','timezone_name','timezone_offset','timezone_tz_name','topology_mem_info','topology_mem_type'])
 const NETWORK_KEYS = new Set(['net_domain','net_hostnames','net_ip_addresses','net_nameserver_bindings','net_port_ephemeral_max_count','net_port_ranges','net_port_unreserved_ranges','net_publicname','net_publicports','net_realhostname','net.core.somaxconn','net.ipv4.tcp_max_syn_backlog','net.ipv4.tcp_rmem','net.ipv4.tcp_syn_retries','net.ipv4.tcp_timestamps','net.ipv4.tcp_tw_recycle','net.ipv4.tcp_tw_reuse','net.ipv4.tcp_window_scaling','net.ipv4.tcp_wmem'])
 
@@ -2749,6 +2749,8 @@ async function saveSettingsFull(statusEl){
 }
 
 function showSettingsPanel(activeSection){
+  // clean up any active trace ctrl-selection when opening settings
+  document.getElementById('trace-file-wrap')?._ctrlSelCleanup?.()
   document.getElementById('empty').style.display='none'
   document.querySelectorAll('.content-panel').forEach(p=>{p.classList.remove('active');p.style.display=''})
   const panel=document.getElementById('panel-settings')
@@ -5739,6 +5741,7 @@ async function traceRenderFromLines(list,vf){
     const bmCount=vf._bookmarks?.size||0
     if(bmCount>0)infoText+=` · ${bmCount} bookmark${bmCount>1?'s':''}`
     else if(mCount>0)infoText+=` · ${mCount} match${mCount!==1?'es':''}`
+    else if(terms.length)infoText+=` · 0 matches`
 
     const navUp=document.getElementById('trace-nav-up'),navDown=document.getElementById('trace-nav-down')
     const showNav=bmCount>0||mCount>0
@@ -5885,6 +5888,7 @@ async function traceRenderFromLines(list,vf){
   let suffix=''
   if(bmCount>0)suffix=` · ${bmCount} bookmark${bmCount>1?'s':''}`
   else if(mCount>0)suffix=` · ${mCount} match${mCount!==1?'es':''}`
+  else if(terms?.length)suffix=` · 0 matches`
   const info=document.getElementById('trace-filter-info')
   if(info)info.textContent=infoText+suffix
   const showNums=true
@@ -6015,10 +6019,11 @@ function traceToggleBookmark(absIdx){
   if(navDown)navDown.style.display=showNav?'':'none'
   const info=document.getElementById('trace-filter-info')
   if(info){
-    const base=info.textContent.replace(/ · \d+ bookmark[s]?| · \d+ match(?:es)?/g,'')
+    const base=info.textContent.replace(/ · \d+ bookmark[s]?| · \d+ match(?:es)?| · 0 matches/g,'')
     let suffix=''
     if(bmCount>0)suffix=` · ${bmCount} bookmark${bmCount>1?'s':''}`
     else if(mCount>0)suffix=` · ${mCount} match${mCount!==1?'es':''}`
+    else if(vf._searchTerms?.length)suffix=` · 0 matches`
     info.textContent=base+suffix
   }
   if(!vf._bookmarks.has(absIdx)&&vf._bookmarkCursor===absIdx)vf._bookmarkCursor=null
