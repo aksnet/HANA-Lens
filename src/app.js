@@ -1,5 +1,5 @@
 // PLACEHOLDER - PART 1: PARSER
-const APP_VERSION = '2026_12_03_08'
+const APP_VERSION = '2026_12_08_10'
 const MACHINE_KEYS = new Set(['async_io_limit','build_version','clocksource.current_clocksource','cpu_clock','cpu_cores','cpu_flags','cpu_manufacturer','cpu_model','cpu_sockets','cpu_summary','cpu_threads','hw_manufacturer','hw_model','kernel.numa_balancing','kernel.shmall','kernel.shmmax','kernel.shmmni','kernel.transparent_hugepage.enabled','mem_phys','mem_swap','memory_map_area_limit','open_file_limit','os_cpe_name','os_kernel_version','os_name','os_ppms_name','os_rlimit_nofile','os_user','platform','sap_retrieval_path','sap_retrieval_path_shared','sid','sapsystem','start_time','timezone_base_name','timezone_dst_name','timezone_name','timezone_offset','timezone_tz_name','topology_mem_info','topology_mem_type'])
 const NETWORK_KEYS = new Set(['net_domain','net_hostnames','net_ip_addresses','net_nameserver_bindings','net_port_ephemeral_max_count','net_port_ranges','net_port_unreserved_ranges','net_publicname','net_publicports','net_realhostname','net.core.somaxconn','net.ipv4.tcp_max_syn_backlog','net.ipv4.tcp_rmem','net.ipv4.tcp_syn_retries','net.ipv4.tcp_timestamps','net.ipv4.tcp_tw_recycle','net.ipv4.tcp_tw_reuse','net.ipv4.tcp_window_scaling','net.ipv4.tcp_wmem'])
 
@@ -1165,7 +1165,49 @@ async function rteDumpLoadSingle(){
   rteDumpOpenTab(0)
 }
 
-// ── Runtime Dump Search ───────────────────────────────────────────────────
+async function rteDumpLoadFolder(){
+  let dirHandle
+  try{
+    dirHandle=await window.showDirectoryPicker({id:'rte-folder',mode:'read',...(_lastPickedHandle?{startIn:_lastPickedHandle}:{})})
+  }catch(e){if(e.name!=='AbortError')alert('Error: '+e.message);return}
+  _lastPickedHandle=dirHandle
+  _trackRecentPath(dirHandle._path||null)
+  // scan folder for runtimedump .trc files
+  const handles=[]
+  try{
+    for await(const [name,fh] of dirHandle.entries()){
+      if(fh.kind!=='file')continue
+      if(!name.toLowerCase().includes('runtimedump')||!name.toLowerCase().endsWith('.trc'))continue
+      const parsed=parseRteDumpFilename(name)||parseRuntimeDumpFilename(name)
+      if(!parsed)continue
+      handles.push({...parsed,handle:fh,scannedPath:'',tenant:''})
+    }
+  }catch(e){alert('Error reading folder: '+e.message);return}
+  if(!handles.length){alert('No runtimedump .trc files found in this folder.');return}
+  handles.sort((a,b)=>{
+    const h=a.virtualHost.localeCompare(b.virtualHost);if(h!==0)return h
+    const sv=a.serviceName.localeCompare(b.serviceName);if(sv!==0)return sv
+    return b.datetime.localeCompare(a.datetime)
+  })
+  handles.forEach((d,i)=>d._idx=i)
+  const folderName=dirHandle.name
+  const sid=newSessionId()
+  const color=FSID_COLORS[fsidSessions.length%FSID_COLORS.length]
+  const s={
+    id:sid,label:'💥 '+folderName+' ('+handles.length+')',type:'rtedump-single',color,
+    captureInfo:'',loadedFiles:{},loadedFolderName:folderName,
+    versionHistoryHandle:null,configFileHandles:[],configRefHandles:{},configRefData:{},
+    telemetryHandle:null,nsHistoryHandles:[],
+    rteDumpHandles:handles,rteDumpScannedPaths:[],rteDumpHdbFound:true,crashDumpHandles:[],
+    topoData:null,hsiLcmLogsData:null,hsiZipFsids:[]
+  }
+  fsidSessions.push(s)
+  activeFsidId=sid
+  renderNavTree()
+  activateNavItem(sid,'rtedumps')
+}
+
+
 // called from the search input in renderRteDumps
 function rteDumpSearch(query){
   const q=query.trim().toLowerCase()
@@ -2650,6 +2692,7 @@ function toggleAppMenu(btn){
   const rect=btn.getBoundingClientRect()
   d.innerHTML=
     `<div class="ctx-item" id="_amSettings">&#9881; Settings</div>`+
+    `<div class="ctx-item" id="_amTzConv">&#127758; Time Zone Converter</div>`+
     `<div style="border-top:1px solid #EDEBE9;margin:4px 0;"></div>`+
     `<div class="ctx-item" id="_amKba">&#128203; KBA 3771222</div>`+
     `<div style="border-top:1px solid #EDEBE9;margin:4px 0;"></div>`+
@@ -2659,6 +2702,11 @@ function toggleAppMenu(btn){
     e.stopPropagation()
     hideAppMenu()
     showSettingsPanel()
+  }
+  document.getElementById('_amTzConv').onclick=(e)=>{
+    e.stopPropagation()
+    hideAppMenu()
+    showTimezoneConverter()
   }
   document.getElementById('_amKba').onclick=(e)=>{
     e.stopPropagation()
@@ -3667,9 +3715,13 @@ function showLoadDropdown(evt, mode){
     return d
   }
 
-  // Browse action
-  dd.appendChild(mkItem('📂',isFolderMode?'Browse for folder…':'Browse for .trc file…','',
-    ()=>isFolderMode ? loadSmartFolder() : rteDumpLoadSingle()))
+  // Browse action(s)
+  if(isFolderMode){
+    dd.appendChild(mkItem('📂','Browse for folder…','',()=>loadSmartFolder()))
+  }else{
+    dd.appendChild(mkItem('📄','Browse for single .trc dump file…','',()=>rteDumpLoadSingle()))
+    dd.appendChild(mkItem('📂','Browse for folder with dumps…','Load all runtimedump .trc files from a folder',()=>rteDumpLoadFolder()))
+  }
 
   if(recent.length){
     const sep=document.createElement('div')
@@ -8166,6 +8218,10 @@ async function renderHsiReport(container, report, s){
 
         async function showHostTraces(srvIdx){
           _curSrvIdx = srvIdx
+          // Sync filter variables from inputs — setting .value programmatically does not fire onchange,
+          // so we must read back the input values here on every entry.
+          _traceFilterFrom = _filterFromIn.value ? _filterFromIn.value.replace('T',' ') : ''
+          _traceFilterTo   = _filterToIn.value   ? _filterToIn.value.replace('T',' ')   : ''
           if(_copyBtn){_copyBtn.disabled=true;_copyBtn.style.cursor='not-allowed';_copyBtn.style.opacity='0.6';_copyBtn.textContent='⌛ Loading…'}
           hostTabBar.querySelectorAll('button').forEach((b,i)=>b.classList.toggle('active',i===srvIdx))
           const srv = servers[srvIdx]
@@ -8353,7 +8409,13 @@ async function renderHsiReport(container, report, s){
                       try{
                         const fObj2 = await part.handle.getFile()
                         const txt2 = await fObj2.text()
-                        const hits2 = txt2.split('\n').filter(l=>{ const ll=l.toLowerCase(); return srTermsLower.some(t=>ll.includes(t)) })
+                        const _TS_RE2=/(?:^\[.*?\] |^)(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/
+                        const hits2 = txt2.split('\n').filter(l=>{
+                          const ll=l.toLowerCase()
+                          if(!srTermsLower.some(t=>ll.includes(t)))return false
+                          if(_traceFilterFrom||_traceFilterTo){const m=l.match(_TS_RE2);const ts=m?m[1]+' '+m[2]:null;if(ts){if(_traceFilterFrom&&ts<_traceFilterFrom)return false;if(_traceFilterTo&&ts>_traceFilterTo)return false}}
+                          return true
+                        })
                         if(hits2.length){
                           wrapEl.style.cssText = 'padding:2px 0;'
                           wrapEl.innerHTML = `<div style="font-size:10px;color:#605E5C;font-weight:600;margin:4px 0 2px;">📄 ${escHtml(part.name)} — ${hits2.length} match${hits2.length===1?'':'es'}</div><div style="font-family:Consolas,monospace;font-size:10px;background:#F3F2F1;border-radius:2px;padding:4px 8px;white-space:pre-wrap;word-break:break-all;max-height:300px;overflow-y:auto;">${hits2.map(l=>hlLineMulti(l,srTerms)).join('\n')}</div>`
@@ -8381,7 +8443,11 @@ async function renderHsiReport(container, report, s){
           b.onclick = () => showHostTraces(i)
           hostTabBar.appendChild(b)
         })
+        const _inputsWereEmpty = !_filterFromIn.value && !_filterToIn.value
         await showHostTraces(0)
+        // If the inputs were empty on first call, auto-range detection may have populated them.
+        // Run a second pass so the detected range is actually applied as a filter.
+        if(_inputsWereEmpty && (_filterFromIn.value || _filterToIn.value)) await showHostTraces(0)
       } else {
         const noTrace = document.createElement('div')
         noTrace.style.cssText = 'color:#A19F9D;font-size:11px;padding:8px;border:1px solid #EDEBE9;border-radius:3px;margin-top:8px;'
@@ -9879,6 +9945,352 @@ function showAiPromptModal(title,text){
       setTimeout(()=>{b.textContent='📋 Copy';b.style.background='#0078D4'},2000)
     }catch(e){ta.select();document.execCommand('copy')}
   }
+}
+
+// ── Time Zone Converter ───────────────────────────────────────────────────
+function showTimezoneConverter(){
+  let _tzClock
+  document.getElementById('joule-modal')?.remove()
+  const overlay=document.createElement('div')
+  overlay.id='joule-modal'
+  overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;'
+  overlay.onclick=e=>{if(e.target===overlay){clearInterval(_tzClock);overlay.remove()}}
+  const card=document.createElement('div')
+  card.style.cssText='background:#fff;border-radius:4px;width:100%;max-width:800px;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 8px 32px rgba(0,0,0,0.28);'
+  const hdr=document.createElement('div')
+  hdr.style.cssText='padding:12px 16px;border-bottom:1px solid #EDEBE9;display:flex;align-items:center;justify-content:space-between;flex-shrink:0;'
+  hdr.innerHTML=`<span style="font-size:13px;font-weight:600;color:#323130;">🌍 Time Zone Converter</span><div style="display:flex;gap:6px;"><button id="_tz-x2" style="padding:4px 10px;background:#F3F2F1;border:1px solid #EDEBE9;border-radius:2px;font-family:inherit;font-size:12px;cursor:pointer;" title="Double size">⊞ ×2</button><button id="_tz-fs" style="padding:4px 10px;background:#F3F2F1;border:1px solid #EDEBE9;border-radius:2px;font-family:inherit;font-size:12px;cursor:pointer;" title="Toggle fullscreen">⛶</button><button id="_tz-close" style="padding:4px 10px;background:#F3F2F1;border:1px solid #EDEBE9;border-radius:2px;font-family:inherit;font-size:12px;cursor:pointer;">✕ Close</button></div>`
+  const body=document.createElement('div')
+  body.style.cssText='padding:14px 16px;display:flex;flex-direction:column;gap:12px;overflow:auto;'
+  // ── world map (Wikipedia image + polygon fallback + pin overlay) ──────────
+  const mapWrap=document.createElement('div')
+  mapWrap.style.cssText='position:relative;width:100%;aspect-ratio:2/1;background:#9BC4E2;border-radius:2px;overflow:hidden;'
+  const fbCanvas=document.createElement('canvas');fbCanvas.width=760;fbCanvas.height=380
+  fbCanvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;'
+  const wikiImg=document.createElement('img')
+  wikiImg.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:none;'
+  wikiImg.onload=()=>{wikiImg.style.display='block'}
+  wikiImg.onerror=()=>{}
+  wikiImg.src='https://upload.wikimedia.org/wikipedia/commons/8/88/World_Time_Zones_Map.png'
+  const pinCanvas=document.createElement('canvas');pinCanvas.width=760;pinCanvas.height=380
+  pinCanvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;'
+  mapWrap.append(fbCanvas,wikiImg,pinCanvas)
+  // ── abbreviation lookup ───────────────────────────────────────────────────
+  const ABBR={
+    'UTC':['UTC'],'GMT':['Etc/GMT'],'UT':['UTC'],
+    'CET':['Europe/Berlin'],'CEST':['Europe/Berlin'],'MET':['Europe/Paris'],
+    'WET':['Europe/Lisbon'],'WEST':['Europe/Lisbon'],
+    'EET':['Europe/Helsinki'],'EEST':['Europe/Helsinki'],
+    'MSK':['Europe/Moscow'],'TRT':['Europe/Istanbul'],
+    'IST':['Asia/Kolkata','Asia/Jerusalem','Europe/Dublin'],
+    'IDT':['Asia/Jerusalem'],
+    'CST':['America/Chicago','Asia/Shanghai','America/Havana'],
+    'CDT':['America/Chicago'],
+    'EST':['America/New_York'],'EDT':['America/New_York'],
+    'PST':['America/Los_Angeles'],'PDT':['America/Los_Angeles'],
+    'MST':['America/Denver'],'MDT':['America/Denver'],
+    'AST':['America/Halifax','Asia/Riyadh'],'ADT':['America/Halifax'],
+    'NST':['America/St_Johns'],'NDT':['America/St_Johns'],
+    'AKST':['America/Anchorage'],'AKDT':['America/Anchorage'],
+    'HST':['Pacific/Honolulu'],
+    'BRT':['America/Sao_Paulo'],'BRST':['America/Sao_Paulo'],
+    'ART':['America/Argentina/Buenos_Aires'],
+    'CLT':['America/Santiago'],'CLST':['America/Santiago'],
+    'UYT':['America/Montevideo'],
+    'BOT':['America/La_Paz'],'PET':['America/Lima'],'COT':['America/Bogota'],
+    'VET':['America/Caracas'],'ECT':['America/Guayaquil'],
+    'JST':['Asia/Tokyo'],'KST':['Asia/Seoul'],
+    'SGT':['Asia/Singapore'],'HKT':['Asia/Hong_Kong'],'PHT':['Asia/Manila'],
+    'MYT':['Asia/Kuala_Lumpur'],'WIB':['Asia/Jakarta'],'WITA':['Asia/Makassar'],
+    'ICT':['Asia/Bangkok'],'MMT':['Asia/Rangoon'],'BST':['Europe/London','Asia/Dhaka'],
+    'BDT':['Asia/Dhaka'],'NPT':['Asia/Kathmandu'],
+    'PKT':['Asia/Karachi'],'AFT':['Asia/Kabul'],
+    'IRST':['Asia/Tehran'],'IRDT':['Asia/Tehran'],
+    'GST':['Asia/Dubai'],
+    'EAT':['Africa/Nairobi'],'SAST':['Africa/Johannesburg'],'CAT':['Africa/Harare'],'WAT':['Africa/Lagos'],
+    'ACST':['Australia/Darwin'],'ACDT':['Australia/Adelaide'],
+    'AEST':['Australia/Sydney'],'AEDT':['Australia/Sydney'],'AWST':['Australia/Perth'],
+    'NZST':['Pacific/Auckland'],'NZDT':['Pacific/Auckland'],'FJT':['Pacific/Fiji'],
+    'GET':['Asia/Tbilisi'],'AZT':['Asia/Baku'],'AMT':['Asia/Yerevan','America/Manaus'],
+    'IRKT':['Asia/Irkutsk'],'YAKT':['Asia/Yakutsk'],'VLAT':['Asia/Vladivostok'],
+    'MAGT':['Asia/Magadan'],'PETT':['Asia/Kamchatka'],
+    'YEKT':['Europe/Yekaterinburg'],'SAMT':['Europe/Samara'],
+    'OMST':['Asia/Omsk'],'KRAT':['Asia/Krasnoyarsk'],'NOVT':['Asia/Novosibirsk'],
+    'UZT':['Asia/Tashkent'],'KGT':['Asia/Bishkek'],'ALMT':['Asia/Almaty'],
+    'MVT':['Indian/Maldives'],'SCT':['Indian/Mahe'],'MUT':['Indian/Mauritius'],
+    'SST':['Pacific/Pago_Pago'],'CHST':['Pacific/Guam'],'PGT':['Pacific/Port_Moresby'],
+    'NCT':['Pacific/Noumea'],'TOT':['Pacific/Tongatapu'],'WAST':['Africa/Windhoek']
+  }
+  const allTzs=Intl.supportedValuesOf('timeZone')
+  const browserTz=Intl.DateTimeFormat().resolvedOptions().timeZone
+  // ── helpers ───────────────────────────────────────────────────────────────
+  function tzOff(tz,date){
+    const f=n=>new Intl.DateTimeFormat('en-US',{timeZone:n,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).formatToParts(date)
+    const ms=parts=>{const p={};parts.forEach(x=>p[x.type]=x.value);const h=p.hour==='24'?0:+p.hour;return Date.UTC(+p.year,+p.month-1,+p.day,h,+p.minute,+p.second)}
+    return(ms(f(tz))-date.getTime())/60000
+  }
+  function utcOffStr(tz){
+    const off=tzOff(tz,new Date()),sign=off>=0?'+':'-',abs=Math.abs(Math.round(off)),h=Math.floor(abs/60),m=abs%60
+    return`UTC${sign}${h}${m?':'+String(m).padStart(2,'0'):''}`
+  }
+  // ── autocomplete combo ────────────────────────────────────────────────────
+  function makeCombo(defVal,onSelect){
+    const wrap=document.createElement('div');wrap.style.cssText='position:relative;flex:1;min-width:0;'
+    const inp=document.createElement('input');inp.type='text';inp.placeholder='Timezone or IST, CET, JST...'
+    inp.style.cssText='width:100%;padding:5px 8px;border:1px solid #C8C6C4;border-radius:2px;font-family:inherit;font-size:12px;box-sizing:border-box;'
+    inp.value=defVal.replace(/_/g,' ')
+    let _sel=defVal
+    const lst=document.createElement('div')
+    lst.style.cssText='position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #EDEBE9;z-index:9999;max-height:200px;overflow-y:auto;display:none;box-shadow:0 4px 8px rgba(0,0,0,0.12);'
+    function pick(tz){_sel=tz;inp.value=tz.replace(/_/g,' ');lst.style.display='none';onSelect(tz)}
+    function suggest(q){
+      lst.innerHTML=''
+      if(!q.trim()){lst.style.display='none';return}
+      const upper=q.trim().toUpperCase(),rows=[]
+      if(ABBR[upper]){for(const tz of ABBR[upper])rows.push({tz,note:upper})}
+      else{const ql=q.trim().toLowerCase();for(const tz of allTzs){if(rows.find(r=>r.tz===tz))continue;if(tz.toLowerCase().replace(/_/g,' ').includes(ql))rows.push({tz});if(rows.length>=10)break}}
+      if(!rows.length){lst.style.display='none';return}
+      for(const r of rows){
+        const d=document.createElement('div')
+        d.style.cssText='padding:5px 10px;cursor:pointer;font-size:12px;display:flex;justify-content:space-between;gap:8px;'
+        const off=utcOffStr(r.tz)
+        d.innerHTML=`<span>${escHtml(r.tz.replace(/_/g,' '))}${r.note?` <span style="color:#0078D4;font-weight:600;">[${escHtml(r.note)}]</span>`:''}</span><span style="color:#A19F9D;font-size:11px;flex-shrink:0;">${off}</span>`
+        d.onmouseenter=()=>d.style.background='#F3F2F1'
+        d.onmouseleave=()=>d.style.background=''
+        d.onmousedown=e=>{e.preventDefault();pick(r.tz)}
+        lst.appendChild(d)
+      }
+      lst.style.display='block'
+      // flip up if not enough space below
+      const r2=inp.getBoundingClientRect(),spaceBelow=window.innerHeight-r2.bottom,lstH=Math.min(rows.length*32,200)
+      if(spaceBelow<lstH+8&&r2.top>lstH+8){
+        lst.style.top='auto';lst.style.bottom='100%'
+      }else{
+        lst.style.top='100%';lst.style.bottom='auto'
+      }
+    }
+    inp.oninput=()=>suggest(inp.value)
+    inp.onfocus=()=>{if(inp.value)suggest(inp.value)}
+    inp.onblur=()=>setTimeout(()=>{lst.style.display='none';if(_sel)inp.value=_sel.replace(/_/g,' ')},160)
+    inp.onkeydown=e=>{
+      if(e.key==='Escape'){lst.style.display='none';inp.value=_sel.replace(/_/g,' ')}
+      if(e.key==='Enter'){const f=lst.querySelector('div');if(f)f.onmousedown({preventDefault:()=>{}})}
+    }
+    wrap.append(inp,lst)
+    return{el:wrap,getValue:()=>_sel}
+  }
+  // ── rows ──────────────────────────────────────────────────────────────────
+  function mkRow(dotColor,labelText){
+    const r=document.createElement('div');r.style.cssText='display:flex;align-items:center;gap:10px;'
+    const lbl=document.createElement('div');lbl.style.cssText=`font-size:12px;font-weight:600;color:${dotColor};white-space:nowrap;min-width:140px;display:flex;align-items:center;gap:6px;`
+    lbl.innerHTML=`<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${dotColor};flex-shrink:0;"></span>${labelText}`
+    return{r,lbl}
+  }
+  const{r:myRow,lbl:myLbl}=mkRow('#0078D4','My Timezone')
+  const myCombo=makeCombo(browserTz,()=>update())
+  const myTimeEl=document.createElement('span');myTimeEl.style.cssText='font-size:12px;color:#605E5C;font-family:Consolas,monospace;white-space:nowrap;'
+  myRow.append(myLbl,myCombo.el,myTimeEl)
+  const{r:custRow,lbl:custLbl}=mkRow('#C50F1F','Customer Time')
+  const custDtIn=document.createElement('input');custDtIn.type='datetime-local'
+  custDtIn.style.cssText='padding:5px 8px;border:1px solid #C8C6C4;border-radius:2px;font-family:inherit;font-size:12px;'
+  const custCombo=makeCombo('UTC',()=>update())
+  custRow.append(custLbl,custDtIn,custCombo.el)
+  const utcRow=document.createElement('div')
+  utcRow.style.cssText='display:flex;align-items:center;gap:12px;background:#F3F2F1;border:1px solid #EDEBE9;border-radius:2px;padding:8px 12px;flex-wrap:wrap;'
+  const utcLbl=document.createElement('div');utcLbl.style.cssText='font-size:11px;font-weight:600;color:#605E5C;text-transform:uppercase;letter-spacing:0.5px;'
+  utcLbl.textContent='UTC'
+  const utcValEl=document.createElement('span');utcValEl.style.cssText='font-size:14px;font-weight:600;color:#323130;font-family:Consolas,monospace;'
+  utcValEl.textContent='—'
+  const myEquivEl=document.createElement('span');myEquivEl.style.cssText='font-size:12px;color:#605E5C;font-family:Consolas,monospace;'
+  utcRow.append(utcLbl,utcValEl,myEquivEl)
+  const tl=document.createElement('div')
+  body.append(mapWrap,myRow,custRow,utcRow,tl)
+  card.append(hdr,body);overlay.appendChild(card);document.body.appendChild(overlay)
+  document.getElementById('_tz-close').onclick=()=>{clearInterval(_tzClock);overlay.remove()}
+  // 0=normal 1=x2 2=fullscreen
+  let _tzSz=0
+  function applyTzSize(){
+    const fsBtn=document.getElementById('_tz-fs'),x2Btn=document.getElementById('_tz-x2')
+    if(_tzSz===2){
+      overlay.style.padding='0'
+      card.style.cssText='background:#fff;width:100%;height:100%;max-width:100%;max-height:100%;border-radius:0;display:flex;flex-direction:column;box-shadow:none;'
+      body.style.flex='1';body.style.overflow='visible';body.style.display='flex';body.style.flexDirection='column'
+      mapWrap.style.flex='1';mapWrap.style.minHeight='0';mapWrap.style.aspectRatio='unset'
+      fsBtn.title='Exit fullscreen';x2Btn.style.opacity='0.4'
+    } else if(_tzSz===1){
+      const vw=window.innerWidth,vh=window.innerHeight
+      const sw=Math.min(1600,Math.round(vw*0.96)),sh=Math.min(Math.round(vh*0.95),1200)
+      overlay.style.padding='12px'
+      card.style.cssText=`background:#fff;width:100%;max-width:${sw}px;max-height:${sh}px;height:'';border-radius:4px;display:flex;flex-direction:column;box-shadow:0 8px 32px rgba(0,0,0,0.28);`
+      body.style.flex='';body.style.overflow='auto';body.style.display='flex';body.style.flexDirection='column'
+      mapWrap.style.flex='';mapWrap.style.minHeight='';mapWrap.style.aspectRatio='2/1'
+      fsBtn.title='Toggle fullscreen';x2Btn.style.opacity='1';x2Btn.style.fontWeight='600'
+    } else {
+      overlay.style.padding='24px'
+      card.style.cssText='background:#fff;width:100%;max-width:800px;max-height:90vh;height:\'\';border-radius:4px;display:flex;flex-direction:column;box-shadow:0 8px 32px rgba(0,0,0,0.28);'
+      body.style.flex='';body.style.overflow='auto';body.style.display='flex';body.style.flexDirection='column'
+      mapWrap.style.flex='';mapWrap.style.minHeight='';mapWrap.style.aspectRatio='2/1'
+      fsBtn.title='Toggle fullscreen';x2Btn.style.opacity='1';x2Btn.style.fontWeight='400'
+    }
+  }
+  document.getElementById('_tz-x2').onclick=()=>{_tzSz=_tzSz===1?0:(_tzSz===2?1:1);applyTzSize()}
+  document.getElementById('_tz-fs').onclick=()=>{_tzSz=_tzSz===2?0:2;applyTzSize()}
+  // ── world map drawing ─────────────────────────────────────────────────────
+  const TZ_COORDS={
+    'Pacific/Auckland':[-36.9,174.8],'Pacific/Fiji':[-18.1,178.4],'Pacific/Honolulu':[21.3,-157.8],'Pacific/Guam':[13.5,144.8],'Pacific/Tahiti':[-17.5,-149.6],'Pacific/Port_Moresby':[-9.4,147.2],'Pacific/Noumea':[-22.3,166.5],'Pacific/Tarawa':[1.4,173.0],
+    'Australia/Sydney':[-33.9,151.2],'Australia/Melbourne':[-37.8,145.0],'Australia/Brisbane':[-27.5,153.0],'Australia/Adelaide':[-34.9,138.6],'Australia/Perth':[-31.9,115.9],'Australia/Darwin':[-12.5,130.8],
+    'Asia/Tokyo':[35.7,139.7],'Asia/Seoul':[37.6,127.0],'Asia/Shanghai':[31.2,121.5],'Asia/Hong_Kong':[22.3,114.2],'Asia/Taipei':[25.0,121.5],'Asia/Manila':[14.6,121.0],'Asia/Singapore':[1.3,103.8],'Asia/Bangkok':[13.8,100.5],'Asia/Jakarta':[-6.2,106.8],'Asia/Ho_Chi_Minh':[10.8,106.7],'Asia/Dhaka':[23.7,90.4],'Asia/Kolkata':[22.6,88.4],'Asia/Colombo':[6.9,79.9],'Asia/Kathmandu':[27.7,85.3],'Asia/Karachi':[24.9,67.1],'Asia/Kabul':[34.5,69.2],'Asia/Tashkent':[41.3,69.3],'Asia/Almaty':[43.3,76.9],'Asia/Novosibirsk':[54.9,82.9],'Asia/Krasnoyarsk':[56.0,92.9],'Asia/Irkutsk':[52.3,104.3],'Asia/Yakutsk':[62.0,129.7],'Asia/Vladivostok':[43.1,131.9],'Asia/Magadan':[59.6,150.8],'Asia/Tehran':[35.7,51.4],'Asia/Dubai':[25.2,55.3],'Asia/Riyadh':[24.7,46.7],'Asia/Jerusalem':[31.8,35.2],'Asia/Beirut':[33.9,35.5],'Asia/Baghdad':[33.3,44.4],'Asia/Yerevan':[40.2,44.5],'Asia/Tbilisi':[41.7,44.8],'Asia/Baku':[40.4,49.9],'Asia/Ulaanbaatar':[47.9,106.9],'Asia/Nicosia':[35.2,33.4],'Asia/Rangoon':[16.9,96.2],'Asia/Yangon':[16.9,96.2],'Asia/Phnom_Penh':[11.6,104.9],'Asia/Vientiane':[18.0,102.6],'Asia/Brunei':[4.9,114.9],'Asia/Makassar':[-5.1,119.4],'Asia/Dili':[-8.6,125.6],'Asia/Kamchatka':[53.1,158.7],'Asia/Ashgabat':[37.9,58.4],'Asia/Dushanbe':[38.6,68.8],'Asia/Bishkek':[42.9,74.6],'Asia/Yekaterinburg':[56.9,60.6],'Asia/Omsk':[55.0,73.4],
+    'Europe/Moscow':[55.8,37.6],'Europe/Minsk':[53.9,27.6],'Europe/Kiev':[50.5,30.5],'Europe/Kyiv':[50.5,30.5],'Europe/Bucharest':[44.4,26.1],'Europe/Sofia':[42.7,23.3],'Europe/Athens':[38.0,23.7],'Europe/Istanbul':[41.0,28.9],'Europe/Helsinki':[60.2,25.0],'Europe/Tallinn':[59.4,24.8],'Europe/Riga':[56.9,24.1],'Europe/Vilnius':[54.7,25.3],'Europe/Warsaw':[52.2,21.0],'Europe/Prague':[50.1,14.4],'Europe/Budapest':[47.5,19.0],'Europe/Vienna':[48.2,16.4],'Europe/Bratislava':[48.1,17.1],'Europe/Zagreb':[45.8,16.0],'Europe/Belgrade':[44.8,20.5],'Europe/Berlin':[52.5,13.4],'Europe/Amsterdam':[52.4,4.9],'Europe/Brussels':[50.9,4.4],'Europe/Paris':[48.9,2.4],'Europe/Zurich':[47.4,8.6],'Europe/Rome':[41.9,12.5],'Europe/Madrid':[40.4,-3.7],'Europe/Lisbon':[38.7,-9.1],'Europe/London':[51.5,-0.1],'Europe/Dublin':[53.3,-6.3],'Europe/Oslo':[59.9,10.7],'Europe/Stockholm':[59.3,18.1],'Europe/Copenhagen':[55.7,12.6],'Europe/Reykjavik':[64.1,-21.9],'Europe/Kaliningrad':[54.7,20.5],'Europe/Volgograd':[48.7,44.5],'Europe/Yekaterinburg':[56.9,60.6],'Europe/Samara':[53.2,50.2],'Europe/Nicosia':[35.2,33.4],'Europe/Chisinau':[47.0,28.9],'Europe/Luxembourg':[49.6,6.1],'Europe/Ufa':[54.7,55.9],
+    'Africa/Cairo':[30.1,31.3],'Africa/Nairobi':[-1.3,36.8],'Africa/Johannesburg':[-26.2,28.0],'Africa/Lagos':[6.5,3.4],'Africa/Accra':[5.6,-0.2],'Africa/Dakar':[14.7,-17.4],'Africa/Casablanca':[33.6,-7.6],'Africa/Tunis':[36.8,10.2],'Africa/Tripoli':[32.9,13.2],'Africa/Algiers':[36.7,3.0],'Africa/Addis_Ababa':[9.0,38.7],'Africa/Dar_es_Salaam':[-6.8,39.3],'Africa/Kampala':[0.3,32.6],'Africa/Harare':[-17.8,31.1],'Africa/Lusaka':[-15.4,28.3],'Africa/Maputo':[-25.9,32.6],'Africa/Kinshasa':[-4.3,15.3],'Africa/Khartoum':[15.6,32.5],'Africa/Mogadishu':[2.0,45.3],'Africa/Antananarivo':[-18.9,47.5],'Africa/Windhoek':[-22.6,17.1],'Africa/Luanda':[-8.8,13.2],'Africa/Ndjamena':[12.1,15.0],
+    'Atlantic/Azores':[37.7,-25.7],'Atlantic/Cape_Verde':[15.0,-23.5],'Atlantic/Canary':[28.1,-15.4],'Atlantic/Stanley':[-51.7,-57.9],
+    'Indian/Maldives':[4.2,73.5],'Indian/Mauritius':[-20.2,57.5],'Indian/Reunion':[-21.1,55.5],'Indian/Mahe':[-4.7,55.5],
+    'America/Godthab':[64.2,-51.7],'America/Nuuk':[64.2,-51.7],'America/Halifax':[44.7,-63.6],'America/New_York':[40.7,-74.0],'America/Toronto':[43.7,-79.4],'America/Chicago':[41.9,-87.6],'America/Winnipeg':[49.9,-97.1],'America/Denver':[39.7,-104.9],'America/Phoenix':[33.4,-112.1],'America/Los_Angeles':[34.1,-118.2],'America/Vancouver':[49.3,-123.1],'America/Anchorage':[61.2,-149.9],'America/Mexico_City':[19.4,-99.1],'America/Monterrey':[25.7,-100.3],'America/Tijuana':[32.5,-117.0],'America/Bogota':[4.7,-74.1],'America/Lima':[-12.0,-77.0],'America/Santiago':[-33.5,-70.7],'America/Buenos_Aires':[-34.6,-58.4],'America/Argentina/Buenos_Aires':[-34.6,-58.4],'America/Sao_Paulo':[-23.5,-46.6],'America/Manaus':[-3.1,-60.0],'America/Caracas':[10.5,-66.9],'America/Havana':[23.1,-82.4],'America/Panama':[9.0,-79.5],'America/Tegucigalpa':[14.1,-87.2],'America/Guatemala':[14.6,-90.5],'America/Costa_Rica':[9.9,-84.1],'America/Nassau':[25.1,-77.4],'America/Puerto_Rico':[18.4,-66.1],'America/Montevideo':[-34.9,-56.2],'America/Asuncion':[-25.3,-57.6],'America/La_Paz':[-16.5,-68.1],'America/Guayaquil':[-2.2,-79.9],'America/St_Johns':[47.6,-52.7],'America/Barbados':[13.1,-59.6],'America/Port-au-Prince':[18.5,-72.3],'America/Santo_Domingo':[18.5,-70.0],'America/Jamaica':[18.0,-76.8],'America/Trinidad':[10.7,-61.5],'America/Recife':[-8.0,-35.0],'America/Fortaleza':[-3.7,-38.5],'America/Belem':[-1.5,-48.5],'America/Campo_Grande':[-20.5,-54.6],'America/Rio_Branco':[-9.9,-68.0],'America/Yellowknife':[62.4,-114.4],'America/Edmonton':[53.5,-113.5],'America/Regina':[50.5,-104.6],'America/Whitehorse':[60.7,-135.1],'America/Dawson_Creek':[55.8,-120.2],'America/Cambridge_Bay':[69.1,-105.0],'America/Iqaluit':[63.7,-68.5],'America/Moncton':[46.1,-64.8],'America/Adak':[51.9,-176.6],
+    'UTC':[51.5,-0.1],'Etc/UTC':[51.5,-0.1],'Etc/GMT':[51.5,-0.1],'Etc/GMT+0':[51.5,-0.1],'Etc/GMT+1':[30,-15],'Etc/GMT+2':[30,-30],'Etc/GMT+3':[20,-45],'Etc/GMT+4':[15,-60],'Etc/GMT+5':[10,-75],'Etc/GMT+6':[10,-90],'Etc/GMT+7':[10,-105],'Etc/GMT+8':[10,-120],'Etc/GMT+9':[10,-135],'Etc/GMT+10':[10,-150],'Etc/GMT+11':[0,-165],'Etc/GMT+12':[0,-180],'Etc/GMT-1':[30,15],'Etc/GMT-2':[30,30],'Etc/GMT-3':[20,45],'Etc/GMT-4':[15,60],'Etc/GMT-5':[10,75],'Etc/GMT-6':[10,90],'Etc/GMT-7':[10,105],'Etc/GMT-8':[10,120],'Etc/GMT-9':[10,135],'Etc/GMT-10':[10,150],'Etc/GMT-11':[0,165],'Etc/GMT-12':[0,180]
+  }
+  function tzCoords(tz){
+    if(TZ_COORDS[tz])return TZ_COORDS[tz]
+    const reg=tz.split('/')[0]
+    return{'Europe':[50,10],'America':[40,-90],'Asia':[35,100],'Africa':[0,25],'Pacific':[0,160],'Australia':[-25,135],'Atlantic':[30,-30],'Indian':[-20,70],'US':[38,-97],'Canada':[55,-100]}[reg]||[0,0]
+  }
+  const LAND=[
+    [[-168,72],[-152,72],[-140,60],[-136,56],[-126,50],[-124,46],[-124,32],[-116,22],[-106,22],[-92,20],[-84,8],[-82,10],[-84,24],[-80,26],[-80,32],[-74,44],[-66,44],[-52,46],[-54,52],[-58,68],[-62,74],[-92,72]],
+    [[-44,60],[-24,62],[-20,70],[-18,76],[-28,78],[-44,80],[-52,76],[-58,72],[-58,68]],
+    [[-80,10],[-74,12],[-62,10],[-52,4],[-52,0],[-38,-8],[-34,-24],[-44,-28],[-52,-34],[-58,-52],[-68,-56],[-74,-44],[-80,-28],[-82,-4]],
+    [[-10,36],[0,36],[14,38],[28,40],[32,46],[30,60],[24,64],[28,72],[8,72],[0,60],[-8,56],[-10,44]],
+    [[-18,16],[10,38],[30,32],[52,12],[44,0],[36,-12],[28,-36],[18,-36],[14,-28],[0,-4],[-18,-36]],
+    [[28,36],[28,42],[60,72],[140,72],[168,72],[168,54],[142,46],[130,32],[120,20],[106,2],[100,-8],[88,22],[80,8],[68,8],[60,22],[48,36],[28,36]],
+    [[130,32],[142,34],[142,42],[134,42]],
+    [[114,-22],[136,-12],[138,-14],[154,-24],[152,-38],[142,-40],[130,-34],[114,-34]],
+    [[170,-44],[174,-38],[178,-38],[178,-44],[172,-48]],
+    [[-180,-68],[180,-68],[180,-90],[-180,-90]]
+  ]
+  function drawFallback(c){
+    const W=c.width,H=c.height,ctx=c.getContext('2d')
+    const xy=(lon,lat)=>[(lon+180)/360*W,(90-lat)/180*H]
+    const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#9BC4E2');g.addColorStop(1,'#B8D4EC')
+    ctx.fillStyle=g;ctx.fillRect(0,0,W,H)
+    ctx.strokeStyle='rgba(255,255,255,0.18)';ctx.lineWidth=0.5
+    for(let l=-180;l<=180;l+=30){ctx.beginPath();const[x]=xy(l,0);ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}
+    for(let l=-60;l<=60;l+=30){ctx.beginPath();const[,y]=xy(0,l);ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+    ctx.strokeStyle='rgba(255,255,255,0.4)';ctx.lineWidth=1;ctx.setLineDash([4,4])
+    ctx.beginPath();const[,ey]=xy(0,0);ctx.moveTo(0,ey);ctx.lineTo(W,ey);ctx.stroke();ctx.setLineDash([])
+    ctx.fillStyle='#D6C89A';ctx.strokeStyle='#B4A07A';ctx.lineWidth=0.7
+    for(const p of LAND){
+      ctx.beginPath();const[x0,y0]=xy(p[0][0],p[0][1]);ctx.moveTo(x0,y0)
+      for(let i=1;i<p.length;i++){const[x,y]=xy(p[i][0],p[i][1]);ctx.lineTo(x,y)}
+      ctx.closePath();ctx.fill();ctx.stroke()
+    }
+  }
+  function drawPins(pins){
+    const W=pinCanvas.width,H=pinCanvas.height,ctx=pinCanvas.getContext('2d')
+    ctx.clearRect(0,0,W,H)
+    const xy=(lon,lat)=>[(lon+180)/360*W,(90-lat)/180*H]
+    for(const p of pins){
+      if(!p)continue
+      const[lat,lon]=p.c,[x,y]=xy(lon,lat)
+      ctx.beginPath();ctx.arc(x,y+1.5,8,0,2*Math.PI);ctx.fillStyle='rgba(0,0,0,0.25)';ctx.fill()
+      ctx.beginPath();ctx.arc(x,y,8,0,2*Math.PI);ctx.fillStyle=p.color;ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke()
+      ctx.fillStyle='#fff';ctx.font='bold 8px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(p.i,x,y)
+      ctx.textAlign='left';ctx.textBaseline='alphabetic'
+    }
+  }
+  drawFallback(fbCanvas)
+  // ── conversion + update ───────────────────────────────────────────────────
+  function toUTC(dtStr,tz){
+    if(!dtStr||!tz)return null
+    const[d,t]=dtStr.split('T'),[y,mo,dd]=d.split('-').map(Number),[h,mi]=(t||'00:00').split(':').map(Number)
+    const ref=new Date(Date.UTC(y,mo-1,dd,h,mi,0))
+    return new Date(ref.getTime()-tzOff(tz,ref)*60000)
+  }
+  function fmt(date,tz){
+    if(!date||isNaN(date))return ''
+    return new Intl.DateTimeFormat('sv-SE',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(date)
+  }
+  function update(){
+    const myTz=myCombo.getValue(),custTz=custCombo.getValue(),dtVal=custDtIn.value
+    myTimeEl.textContent=fmt(new Date(),myTz)
+    drawPins([{c:tzCoords(myTz),color:'#0078D4',i:'ME'},{c:tzCoords(custTz),color:'#C50F1F',i:'CX'}])
+    if(dtVal){
+      const utc=toUTC(dtVal,custTz)
+      if(utc&&!isNaN(utc)){
+        utcValEl.textContent=utc.toISOString().replace('T',' ').replace('.000Z',' UTC')
+        myEquivEl.textContent='→ '+myTz.replace(/_/g,' ')+': '+fmt(utc,myTz)
+      }else{utcValEl.textContent='—';myEquivEl.textContent=''}
+    }else{utcValEl.textContent='—';myEquivEl.textContent=''}
+    buildTimeline()
+  }
+  function buildTimeline(){
+    tl.innerHTML=''
+    const myTz=myCombo.getValue(),custTz=custCombo.getValue(),dtVal=custDtIn.value
+    if(!myTz||!custTz)return
+    // midnight of the customer's selected day (or today) in customer tz
+    let baseUTC
+    if(dtVal){
+      const[dp]=dtVal.split('T'),[y,mo,dd]=dp.split('-').map(Number)
+      const ref=new Date(Date.UTC(y,mo-1,dd,0,0,0))
+      baseUTC=new Date(ref.getTime()-tzOff(custTz,ref)*60000)
+    }else{
+      const now=new Date(),ds=fmt(now,custTz).split(' ')[0],[y,mo,dd]=ds.split('-').map(Number)
+      const ref=new Date(Date.UTC(y,mo-1,dd,0,0,0))
+      baseUTC=new Date(ref.getTime()-tzOff(custTz,ref)*60000)
+    }
+    const selHour=dtVal?parseInt((dtVal.split('T')[1]||'').split(':')[0]||0,10):null
+    function hCol(h){return h>=9&&h<=17?'#C3E6CB':h>=7&&h<=8||h>=18&&h<=20?'#E8EDF2':'#C8D0D8'}
+    const grid=document.createElement('div')
+    grid.style.cssText='display:flex;border:1px solid #EDEBE9;border-radius:2px;overflow:hidden;'
+    // label col
+    const lc=document.createElement('div')
+    lc.style.cssText='flex-shrink:0;width:130px;border-right:1px solid #EDEBE9;background:#F8F8F8;'
+    function mkLbl(tz,color,isTop){
+      const c=document.createElement('div')
+      c.style.cssText=`height:46px;display:flex;flex-direction:column;justify-content:center;padding:0 8px;${isTop?'border-bottom:1px solid #EDEBE9;':''}`
+      c.innerHTML=`<span style="font-size:11px;font-weight:600;color:${color};"><span style="width:8px;height:8px;border-radius:50%;background:${color};display:inline-block;margin-right:5px;"></span>${tz.split('/').pop().replace(/_/g,' ')}</span><span style="font-size:10px;color:#A19F9D;">${utcOffStr(tz)}</span>`
+      return c
+    }
+    lc.append(mkLbl(myTz,'#0078D4',true),mkLbl(custTz,'#C50F1F',false))
+    grid.appendChild(lc)
+    // scrollable hours
+    const hw=document.createElement('div')
+    hw.style.cssText='display:flex;overflow-x:auto;flex:1;'
+    let selCol=null
+    for(let h=0;h<24;h++){
+      const utcH=new Date(baseUTC.getTime()+h*3600000)
+      const myH=parseInt(fmt(utcH,myTz).split(' ')[1].split(':')[0],10)
+      const cuH=parseInt(fmt(utcH,custTz).split(' ')[1].split(':')[0],10)
+      const isSel=selHour!==null&&cuH===selHour
+      const col=document.createElement('div')
+      col.style.cssText='flex:0 0 40px;min-width:40px;border-right:1px solid #EDEBE9;'
+      function mkCell(hour,isSel,isTop){
+        const bg=isSel?'#FFF3CD':hCol(hour)
+        const c=document.createElement('div')
+        c.style.cssText=`height:46px;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${bg};${isTop?'border-bottom:1px solid #EDEBE9;':''}font-size:12px;${isSel?'font-weight:700;':''}color:#323130;`
+        c.innerHTML=`${String(hour).padStart(2,'0')}<span style="font-size:9px;color:#605E5C;margin-top:1px;">${hour<12?'AM':'PM'}</span>`
+        return c
+      }
+      col.append(mkCell(myH,isSel,true),mkCell(cuH,isSel,false))
+      if(isSel)selCol=col
+      hw.appendChild(col)
+    }
+    grid.appendChild(hw)
+    tl.appendChild(grid)
+    // legend
+    const leg=document.createElement('div')
+    leg.style.cssText='display:flex;gap:12px;margin-top:5px;flex-wrap:wrap;'
+    for(const[bg,lbl] of [['#C8D0D8','Night'],['#E8EDF2','Morning / Evening'],['#C3E6CB','Working hours (9–18)'],['#FFF3CD','Selected hour']]){
+      const s=document.createElement('span')
+      s.style.cssText='display:flex;align-items:center;gap:4px;font-size:10px;color:#605E5C;'
+      s.innerHTML=`<span style="width:12px;height:12px;background:${bg};border:1px solid #EDEBE9;border-radius:2px;display:inline-block;"></span>${lbl}`
+      leg.appendChild(s)
+    }
+    tl.appendChild(leg)
+    // scroll selected col into view
+    if(selCol)setTimeout(()=>selCol.scrollIntoView({behavior:'instant',block:'nearest',inline:'center'}),0)
+  }
+  custDtIn.oninput=update
+  const now=new Date(),pad=n=>String(n).padStart(2,'0')
+  custDtIn.value=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`
+  update()
+  _tzClock=setInterval(()=>{if(!document.contains(overlay)){clearInterval(_tzClock);return};myTimeEl.textContent=fmt(new Date(),myCombo.getValue())},1000)
 }
 
 // ── HSI file renderer (JS port of bash _render_file) ──────────────────────

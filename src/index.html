@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HANA-Lens</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+/* bundled build: hide manual reference file/folder pickers */
+.hsi-upload-btn { display: none !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="internal-warning" style="background:#C50F1F;color:#fff;font-size:11px;font-weight:700;text-align:center;padding:3px 0;letter-spacing:0.3px;flex-shrink:0;">This tool is strictly internal and may only be used within the SAP network!</div>
+  <div id="topbar">
+    <h1>HANA-Lens<span id="app-ver" style="font-size:11px;font-weight:400;color:#A19F9D;margin-left:7px;vertical-align:middle;"></span></h1>
+    <div style="display:flex;gap:1px;flex-shrink:0;">
+      <button id="loadRteBtn" onclick="rteDumpLoadSingle()" style="height:28px;padding:0 14px;background:#8764B8;color:#fff;border:none;border-radius:2px 0 0 2px;font-size:12px;font-family:inherit;cursor:pointer;font-weight:500;white-space:nowrap;">Load runtime dump only</button>
+      <button class="split-chevron" onclick="showLoadDropdown(event,'rte')" title="Recent &amp; bookmarks" style="height:28px;width:22px;background:#8764B8;color:#fff;border:none;border-left:1px solid rgba(255,255,255,0.25);border-radius:0 2px 2px 0;font-size:10px;cursor:pointer;padding:0;">▾</button>
+    </div>
+    <div style="display:flex;gap:1px;flex-shrink:0;">
+      <button id="loadBtn" onclick="loadSmartFolder()" style="height:28px;padding:0 14px;background:#107C10;color:#fff;border:none;border-radius:2px 0 0 2px;font-size:12px;font-family:inherit;cursor:pointer;font-weight:500;white-space:nowrap;">Load FSID / HSI / NETTEST</button>
+      <button class="split-chevron" onclick="showLoadDropdown(event,'folder')" title="Recent &amp; bookmarks" style="height:28px;width:22px;background:#107C10;color:#fff;border:none;border-left:1px solid rgba(255,255,255,0.25);border-radius:0 2px 2px 0;font-size:10px;cursor:pointer;padding:0;">▾</button>
+    </div>
+    <div id="global-search-wrap" style="position:relative;flex:1;min-width:120px;max-width:520px;margin-left:6px;">
+      <input id="global-search" type="search" placeholder="&#128269; Search all pages of the active session…" disabled autocomplete="off"
+        title="Searches the currently active session. Open a page (e.g. START) of an HSI/FSID in the navigation to make it the active session."
+        oninput="globalSearchOnInput(this.value)" onkeydown="globalSearchKey(event)" onfocus="_gsSetPlaceholder()"
+        style="width:100%;height:28px;box-sizing:border-box;padding:0 10px;border:1px solid rgba(255,255,255,0.35);border-radius:2px;background:rgba(255,255,255,0.12);color:#fff;font-family:inherit;font-size:12px;">
+      <div id="global-search-results" style="display:none;"></div>
+    </div>
+    <button id="app-menu-btn" onclick="toggleAppMenu(this)" title="Menu" style="height:28px;width:32px;background:transparent;color:#323130;border:none;border-radius:2px;font-size:18px;cursor:pointer;padding:0;margin-left:6px;flex-shrink:0;">&#9776;</button>
+  </div>
+  <div id="main">
+    <div id="navTree">
+      <div id="navTreeHeader">Navigation</div>
+      <div id="navTreeBody">
+        <div class="nav-item disabled"><span class="nav-icon">📂</span>No data loaded</div>
+      </div>
+    </div>
+    <div id="nav-resize-handle"></div>
+    <div id="contentArea">
+      <div id="empty">
+        <div class="empty-icon">&#128194;</div>
+        <p style="margin-bottom:12px;">Select a data source to get started:</p>
+        <div style="display:flex;flex-direction:column;gap:10px;font-size:12px;text-align:left;max-width:440px;color:#605E5C;line-height:1.5;">
+          <div><strong style="color:#107C10;">Load FSID / HSI / NETTEST</strong> — Open a Full System Info Dump, HANA Support Info, or NETTEST folder. The type is detected automatically from the folder name; if unknown, you will be asked.</div>
+          <div><strong style="color:#8764B8;">Load runtime dump only</strong> — Open a single <code style="font-size:11px;">.rtedump.trc</code> file for direct runtime dump analysis.</div>
+        </div>
+      </div>
+      <div id="panel-topology" class="content-panel"></div>
+      <div id="panel-versionhistory" class="content-panel"></div>
+      <div id="panel-configuration" class="content-panel"></div>
+      <div id="panel-telemetry" class="content-panel"></div>
+      <div id="panel-nshistory" class="content-panel"></div>
+      <div id="panel-availability" class="content-panel"></div>
+      <div id="panel-rtedumps" class="content-panel"></div>
+      <div id="panel-crashdumps" class="content-panel"></div>
+      <div id="panel-hosts" class="content-panel"></div>
+      <div id="panel-traceexplorer" class="content-panel" style="display:flex;flex-direction:column;overflow:hidden;"></div>
+      <div id="panel-hsi" class="content-panel" style="height:100%;overflow:hidden;display:none;flex-direction:column;"></div>
+      <div id="panel-settings" class="content-panel"></div>
+      <div id="panel-documents" class="content-panel"></div>
+    </div>
+  </div>
+</div>
+<div id="load-dropdown" style="display:none;position:fixed;z-index:200;background:#fff;border:1px solid #C8C6C4;box-shadow:0 4px 12px rgba(0,0,0,0.15);border-radius:2px;min-width:220px;padding:4px 0;"></div>
+<div id="app-menu-dropdown" style="display:none;position:fixed;z-index:300;background:#fff;border:1px solid #C8C6C4;box-shadow:0 4px 12px rgba(0,0,0,0.15);border-radius:2px;min-width:200px;padding:4px 0;"></div>
+<div id="fsid-ctx-menu">
+  <div class="ctx-item" id="ctx-rename" onclick="fsidCtxRename()">✏️ Rename</div>
+  <div class="ctx-item danger" id="ctx-remove" onclick="fsidCtxRemove()">🗑️ Remove</div>
+  <div style="border-top:1px solid #EDEBE9;margin:4px 0;"></div>
+  <div class="ctx-item" style="color:#A19F9D;" onclick="hideFsidCtxMenu()">✕ Cancel</div>
+</div>
+<div id="rte-ctx-menu">
+  <div class="ctx-item" onclick="rteDumpOpenInAnalyzer()">🔍 Open in HanaDumpAnalyzer</div>
+</div>
+<div id="crash-ctx-menu">
+  <div class="ctx-item" onclick="crashDumpOpenInHdbcfs()">🌐 Open in HDBCFS</div>
+</div>
+<div id="trace-line-ctx-menu">
+  <div id="trace-ctx-add-filter" class="ctx-item" onclick="traceAddSelToFilter()" style="display:none">➕ Add to filter</div>
+  <div class="ctx-item" onclick="traceJumpToOrigLine()">↗ Jump to line without filter</div>
+</div>
+
+<!-- Chart.js 4 — bundled locally for offline use -->
+<script src="chartjs.min.js"></script>
+<!-- Bundled reference data (HANA .ini defaults, SAP Notes, etc.) -->
+<script src="bundled-data.js"></script>
+<!-- Java bridge: replaces Tauri IPC with local HTTP server calls -->
+<script src="java-bridge.js"></script>
+<!-- Application logic -->
+<script src="app.js"></script>
+</body>
+</html>
