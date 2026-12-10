@@ -1,5 +1,5 @@
 // PLACEHOLDER - PART 1: PARSER
-const APP_VERSION = '2026_12_08_10'
+const APP_VERSION = '2026_12_10_01'
 const MACHINE_KEYS = new Set(['async_io_limit','build_version','clocksource.current_clocksource','cpu_clock','cpu_cores','cpu_flags','cpu_manufacturer','cpu_model','cpu_sockets','cpu_summary','cpu_threads','hw_manufacturer','hw_model','kernel.numa_balancing','kernel.shmall','kernel.shmmax','kernel.shmmni','kernel.transparent_hugepage.enabled','mem_phys','mem_swap','memory_map_area_limit','open_file_limit','os_cpe_name','os_kernel_version','os_name','os_ppms_name','os_rlimit_nofile','os_user','platform','sap_retrieval_path','sap_retrieval_path_shared','sid','sapsystem','start_time','timezone_base_name','timezone_dst_name','timezone_name','timezone_offset','timezone_tz_name','topology_mem_info','topology_mem_type'])
 const NETWORK_KEYS = new Set(['net_domain','net_hostnames','net_ip_addresses','net_nameserver_bindings','net_port_ephemeral_max_count','net_port_ranges','net_port_unreserved_ranges','net_publicname','net_publicports','net_realhostname','net.core.somaxconn','net.ipv4.tcp_max_syn_backlog','net.ipv4.tcp_rmem','net.ipv4.tcp_syn_retries','net.ipv4.tcp_timestamps','net.ipv4.tcp_tw_recycle','net.ipv4.tcp_tw_reuse','net.ipv4.tcp_window_scaling','net.ipv4.tcp_wmem'])
 
@@ -3563,8 +3563,8 @@ function showSettingsPanel(activeSection){
   }
   llSec.appendChild(_llRow('Trace file — initial load',
     '(first chunk loaded when opening a trace file)','traceInitLoadMB',10,500,10))
-  llSec.appendChild(_llRow('Runtime dump — max file size',
-    '(files larger than this are skipped in global search)','rteDumpMaxMB',10,500,10))
+  llSec.appendChild(_llRow('Trace & dump file limit',
+    '(report trace files above this are preloaded automatically; runtime dump files above this are skipped in global search)','rteDumpMaxMB',10,500,10))
   sectionEls['load-limits']=llSec
   content.appendChild(llSec)
 
@@ -8207,7 +8207,9 @@ async function renderHsiReport(container, report, s){
         let _traceFilterFrom = '', _traceFilterTo = ''
         let _traceRangeMin = null, _traceRangeMax = null
         let _curSrvIdx = 0
-        const _traceCache = new Map() // key → {skipped,sizeMB?,lines:[{ts,text}]}
+        const _traceCache = new Map() // key → {skipped,sizeMB?,lines:[{ts,text}],_fl?}
+        const _largeFileCache = new Map() // 'host§filename' → full text (preloaded large files)
+        const _preloadedServers = new Set() // srvIdx values already preloaded
         const _applyFilter = ()=>{
           _traceFilterFrom = _filterFromIn.value ? _filterFromIn.value.replace('T',' ') : ''
           _traceFilterTo = _filterToIn.value ? _filterToIn.value.replace('T',' ') : ''
@@ -8268,6 +8270,53 @@ async function renderHsiReport(container, report, s){
           traceHdr.innerHTML = `🔍 Trace Searches <span style="font-weight:400;font-size:11px;color:#A19F9D;">host: ${escHtml(host)}${svcPortLabel}</span>`
           traceResultArea.innerHTML = ''
           _copyTraceParts = []
+          let _needsClearOnFirstAppend = false
+
+          // ── Auto-preload large files once per server ──────────────────────
+          if(!_preloadedServers.has(srvIdx)){
+            _preloadedServers.add(srvIdx)
+            const _maxB=(window._hanaLensSettings?.rteDumpMaxMB||100)*1024*1024
+            const _toLoad=[]
+            for(const _tg of activeTg){
+              if(!_tg.filePattern) continue
+              let _td=null
+              try{ const _bt=await srv.handle.getDirectoryHandle('trace'); _td=isSystemDb?_bt:(_tenantTraceDir||_bt) }catch(e){ continue }
+              const _tf2=[];try{ for await(const[_fn,_fh] of _td.entries()){ if(_fh.kind==='file')_tf2.push({name:_fn,handle:_fh}) }}catch(e){ continue }
+              const _pats2=_tg.filePattern.split(';').map(p=>p.trim()).filter(Boolean)
+              const _excs2=(_tg.exclude||'').split(';').map(p=>p.trim().toLowerCase()).filter(Boolean)
+              for(const _ff of _tf2){
+                if(/^(.+)\.(\d{3,})\.(trc|csv)$/i.test(_ff.name)) continue
+                if(!_pats2.some(p=>{ const re=patternToRe(p,host,serviceport); return re&&re.test(_ff.name) })) continue
+                if(_excs2.some(ex=>_ff.name.toLowerCase().includes(ex))) continue
+                const _lk=host+'§'+_ff.name
+                if(_largeFileCache.has(_lk)||_toLoad.some(x=>x.lk===_lk)) continue
+                try{ const _fo=await _ff.handle.getFile(); if(_fo.size>_maxB) _toLoad.push({name:_ff.name,handle:_ff.handle,sizeMB:Math.round(_fo.size/1024/1024),lk:_lk}) }catch(e){}
+              }
+            }
+            if(_toLoad.length){
+              // Loading banner at top (prominent), keywords preview below (dimmed context)
+              let _prev=''
+              for(const _tg2 of activeTg){
+                if(!_tg2.filePattern) continue
+                _prev+=`<div style="font-size:11px;font-weight:600;color:#605E5C;font-family:Consolas,monospace;padding:4px 0 2px;">📁 ${escHtml(_tg2.filePattern)}</div>`
+                for(const _sr2 of (_tg2.searches||[])){
+                  if(!_sr2.searchFor) continue
+                  const _t2=_sr2.searchFor.split(';').map(t=>t.trim()).filter(Boolean)
+                  _prev+=`<div style="padding:2px 0 2px 14px;"><span style="font-size:11px;font-weight:700;color:#0078D4;">🔍 ${escHtml(_sr2.title||_sr2.searchFor)}</span>  <span style="font-size:10px;color:#A19F9D;margin-left:4px;">searching for: ${_t2.map(t=>`<code style="background:#F3F2F1;padding:0 3px;border-radius:2px;">${escHtml(t)}</code>`).join(' <span style="color:#C8C6C4;">OR</span> ')}</span></div>`
+                }
+              }
+              traceResultArea.innerHTML=`<div data-loading-banner style="background:#EFF6FF;border:1px solid #C7D7FC;border-radius:4px;padding:10px 14px;margin-bottom:10px;"><div data-loading-msg style="font-size:13px;font-weight:600;color:#1E40AF;">⏳ Preparing…</div><div style="font-size:10px;color:#6B7280;margin-top:3px;">${_toLoad.map(x=>escHtml(x.name)+' ('+x.sizeMB+' MB)').join(' · ')}</div></div><div style="border:1px solid #EDEBE9;border-radius:3px;padding:8px 12px;line-height:1.7;opacity:0.5;">${_prev}</div>`
+              for(const {handle,lk,name,sizeMB} of _toLoad){
+                const _lm=traceResultArea.querySelector('[data-loading-msg]')
+                if(_lm) _lm.innerHTML=`⏳ Loading <b>${escHtml(name)}</b> (${sizeMB} MB)…`
+                try{ const _fo=await handle.getFile(); _largeFileCache.set(lk,(await _fo.text())||'') }catch(e){ _largeFileCache.set(lk,'') }
+              }
+              // Don't clear — keep visible ("Searching…") until first real result replaces it
+              const _lm=traceResultArea.querySelector('[data-loading-msg]')
+              if(_lm) _lm.innerHTML='⏳ Searching…'
+              _needsClearOnFirstAppend=true
+            }
+          }
 
           for(const tg of activeTg){
             if(!tg.filePattern) continue
@@ -8314,6 +8363,7 @@ async function renderHsiReport(container, report, s){
             if(!groupedFiles.length){
               grpDiv.innerHTML += `<div data-copy-text="${escHtml('No matching trace files found for host '+host+'.')}" style="font-size:11px;color:#A19F9D;padding:2px 0;">No matching trace files found for host <b>${escHtml(host)}</b>.</div>`
               _copyTraceParts.push('  No matching trace files found for host '+host+'.')
+              if(_needsClearOnFirstAppend){ traceResultArea.innerHTML=''; _needsClearOnFirstAppend=false }
               traceResultArea.appendChild(grpDiv)
               continue
             }
@@ -8323,6 +8373,7 @@ async function renderHsiReport(container, report, s){
             const _fileListCopy = _displayFiles.join(', ')
             _copyTraceParts.push('  '+_fileListCopy)
             grpDiv.innerHTML += `<div data-copy-text="${escHtml(_fileListCopy)}" style="font-size:10px;color:#A19F9D;margin-bottom:6px;">${_displayFiles.map(n=>`<span style="background:#F3F2F1;padding:0 4px;border-radius:2px;margin-right:3px;">${escHtml(n)}</span>`).join('')}</div>`
+            if(_needsClearOnFirstAppend){ traceResultArea.innerHTML=''; _needsClearOnFirstAppend=false }
             traceResultArea.appendChild(grpDiv)
 
             for(const sr of (tg.searches||[])){
@@ -8355,26 +8406,33 @@ async function renderHsiReport(container, report, s){
                     if(!_pd){
                       try{
                         const fileObj = await part.handle.getFile()
-                        if(!f.isGroup && fileObj.size > MAX_FILE_BYTES){
+                        const _lk=host+'§'+part.name
+                        const _plTxt=!f.isGroup?_largeFileCache.get(_lk):undefined
+                        if(!f.isGroup && fileObj.size > MAX_FILE_BYTES && _plTxt===undefined){
                           _pd = {skipped:true, sizeMB:Math.round(fileObj.size/1024/1024)}
                         } else {
                           // Use fileObj.text() → read_text_file → sendJson (fixed-length) instead of
                           // slice/read_file_range → streamTextResponse (chunked) which returns empty
                           // body for sequential requests.
-                          const fullText = await fileObj.text() || ''
+                          const fullText = _plTxt!==undefined ? _plTxt : (await fileObj.text() || '')
+                          // Yield one frame before tight loop on large pre-loaded files so browser can repaint
+                          if(_plTxt!==undefined) await new Promise(r=>setTimeout(r,0))
                           const _raw=[]
                           for(const l of fullText.split('\n')){const ll=l.toLowerCase();if(srTermsLower.some(t=>ll.includes(t)))_raw.push(l)}
-                          _pd = {skipped:false, lines:_raw.map(l=>{ const m=l.match(_TS_RE); return {ts:m?m[1]+' '+m[2]:null,text:l} })}
+                          _pd = {skipped:false, lines:_raw.map(l=>{ const m=l.match(_TS_RE); return {ts:m?m[1]+' '+m[2]:null,text:l} }),_fl:_plTxt!==undefined}
                         }
                         _traceCache.set(_ck, _pd)
                       }catch(e){ continue }
                     }
                     if(_pd.skipped){ skippedParts.push({part, sizeMB:_pd.sizeMB}); continue }
-                    // Update auto-detected time range and auto-populate filter inputs
-                    for(const {ts} of _pd.lines){
-                      if(ts){
-                        if(!_traceRangeMin||ts<_traceRangeMin) _traceRangeMin=ts
-                        if(!_traceRangeMax||ts>_traceRangeMax) _traceRangeMax=ts
+                    // Update auto-detected time range — skip pre-loaded large files to avoid
+                    // back-dating the range to historical entries (e.g. backup.log from 2023)
+                    if(!_pd._fl){
+                      for(const {ts} of _pd.lines){
+                        if(ts){
+                          if(!_traceRangeMin||ts<_traceRangeMin) _traceRangeMin=ts
+                          if(!_traceRangeMax||ts>_traceRangeMax) _traceRangeMax=ts
+                        }
                       }
                     }
                     if(_traceRangeMin && !_filterFromIn.value) _filterFromIn.value = _traceRangeMin.replace(' ','T')
@@ -8397,7 +8455,7 @@ async function renderHsiReport(container, report, s){
                     allLines.push(`<div data-nocopy="true" title="Right-click a line to open in Trace Explorer" style="font-family:Consolas,monospace;font-size:10px;background:#F3F2F1;border-radius:2px;padding:4px 8px;white-space:pre-wrap;word-break:break-all;max-height:300px;overflow-y:auto;">${combinedHits.map((h,i)=>`<span style="display:block;cursor:context-menu;border-radius:1px;" onmouseenter="this.style.background='rgba(0,120,212,0.1)'" onmouseleave="this.style.background=''" oncontextmenu="event.preventDefault();_showRptTraceCtx(event,'${_hk}',${i})">${hlLineMulti(h.text,srTerms)}</span>`).join('')}</div>`)
                   }
                   for(const {part, sizeMB} of skippedParts){
-                    _copyTraceParts.push(`  ⚠ ${part.name} skipped (${sizeMB} MB > ${window._hanaLensSettings?.rteDumpMaxMB||100} MB limit)`)
+                    _copyTraceParts.push(`  ⚠ ${part.name} skipped (${sizeMB} MB > ${window._hanaLensSettings?.rteDumpMaxMB||100} MB trace & dump limit)`)
                     const ocKey = `_oc_${Math.random().toString(36).slice(2)}`
                     if(!window._hlOvercomeHandlers) window._hlOvercomeHandlers = {}
                     window._hlOvercomeHandlers[ocKey] = async () => {
