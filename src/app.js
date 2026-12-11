@@ -1,5 +1,5 @@
 // PLACEHOLDER - PART 1: PARSER
-const APP_VERSION = '2026_12_10_01'
+const APP_VERSION = '2026_12_11_01'
 const MACHINE_KEYS = new Set(['async_io_limit','build_version','clocksource.current_clocksource','cpu_clock','cpu_cores','cpu_flags','cpu_manufacturer','cpu_model','cpu_sockets','cpu_summary','cpu_threads','hw_manufacturer','hw_model','kernel.numa_balancing','kernel.shmall','kernel.shmmax','kernel.shmmni','kernel.transparent_hugepage.enabled','mem_phys','mem_swap','memory_map_area_limit','open_file_limit','os_cpe_name','os_kernel_version','os_name','os_ppms_name','os_rlimit_nofile','os_user','platform','sap_retrieval_path','sap_retrieval_path_shared','sid','sapsystem','start_time','timezone_base_name','timezone_dst_name','timezone_name','timezone_offset','timezone_tz_name','topology_mem_info','topology_mem_type'])
 const NETWORK_KEYS = new Set(['net_domain','net_hostnames','net_ip_addresses','net_nameserver_bindings','net_port_ephemeral_max_count','net_port_ranges','net_port_unreserved_ranges','net_publicname','net_publicports','net_realhostname','net.core.somaxconn','net.ipv4.tcp_max_syn_backlog','net.ipv4.tcp_rmem','net.ipv4.tcp_syn_retries','net.ipv4.tcp_timestamps','net.ipv4.tcp_tw_recycle','net.ipv4.tcp_tw_reuse','net.ipv4.tcp_window_scaling','net.ipv4.tcp_wmem'])
 
@@ -3470,6 +3470,18 @@ function showSettingsPanel(activeSection){
         tInp.style.cssText='flex:1;height:26px;padding:0 6px;border:1px solid #C8C6C4;border-radius:2px;font-size:12px;font-family:inherit;'
         tInp.oninput=e=>{s.aiPrompts[pi].title=e.target.value;titleLbl.textContent=e.target.value||'(untitled)'}
         tRow.appendChild(tLbl);tRow.appendChild(tInp)
+        const infoLbl=document.createElement('div')
+        infoLbl.style.cssText='font-size:11px;font-weight:600;color:#605E5C;margin-bottom:2px;'
+        infoLbl.textContent='Information'
+        const infoTxta=document.createElement('textarea')
+        infoTxta.value=pmt.information||''
+        infoTxta.rows=3
+        infoTxta.placeholder='Usage notes, context, instructions for using this prompt…'
+        infoTxta.style.cssText='width:100%;box-sizing:border-box;padding:8px;font-family:inherit;font-size:11px;line-height:1.5;border:1px solid #C8C6C4;border-radius:2px;resize:vertical;color:#323130;'
+        infoTxta.oninput=e=>s.aiPrompts[pi].information=e.target.value
+        const pmtLbl=document.createElement('div')
+        pmtLbl.style.cssText='font-size:11px;font-weight:600;color:#605E5C;margin-bottom:2px;'
+        pmtLbl.textContent='Prompt'
         const txta=document.createElement('textarea')
         txta.value=pmt.text||''
         txta.rows=8
@@ -3486,7 +3498,7 @@ function showSettingsPanel(activeSection){
         nettestLbl.style.cssText='font-size:11px;color:#605E5C;cursor:pointer;'
         nettestLbl.textContent='NETTEST only — appears as button in Network Test tab, not in FSID/HSI nav'
         nettestRow.appendChild(nettestChk);nettestRow.appendChild(nettestLbl)
-        body.appendChild(tRow);body.appendChild(txta);body.appendChild(nettestRow)
+        body.appendChild(tRow);body.appendChild(infoLbl);body.appendChild(infoTxta);body.appendChild(pmtLbl);body.appendChild(txta);body.appendChild(nettestRow)
         card.appendChild(body)
       }
       dpPmtList.appendChild(card)
@@ -9973,10 +9985,10 @@ async function runAiPrompt(sid,promptId){
   const pmt=(window._hanaLensSettings.aiPrompts||[]).find(p=>p.id===promptId)
   if(!pmt) return
   const resolved=await resolvePromptPlaceholders(pmt.text||'',s)
-  showAiPromptModal(pmt.title,resolved)
+  showAiPromptModal(pmt.title,resolved,pmt.information||'')
 }
 
-function showAiPromptModal(title,text){
+function showAiPromptModal(title,text,information){
   document.getElementById('joule-modal')?.remove()
   const overlay=document.createElement('div')
   overlay.id='joule-modal'
@@ -9988,13 +10000,25 @@ function showAiPromptModal(title,text){
   hdr.style.cssText='padding:12px 16px;border-bottom:1px solid #EDEBE9;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0;'
   hdr.innerHTML=`<span style="font-size:13px;font-weight:600;color:#323130;">🤖 ${escHtml(title)}</span><div style="display:flex;gap:8px;"><button id="joule-copy-btn" style="padding:4px 14px;background:#0078D4;color:#fff;border:none;border-radius:2px;font-family:inherit;font-size:12px;cursor:pointer;">📋 Copy</button><button onclick="document.getElementById('joule-modal').remove()" style="padding:4px 10px;background:#F3F2F1;border:1px solid #EDEBE9;border-radius:2px;font-family:inherit;font-size:12px;cursor:pointer;">✕ Close</button></div>`
   const body=document.createElement('div')
-  body.style.cssText='padding:12px 16px;flex:1;overflow:auto;min-height:0;'
+  body.style.cssText='padding:12px 16px;flex:1;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:8px;'
+  if(information){
+    const infoLbl=document.createElement('div')
+    infoLbl.style.cssText='font-size:11px;font-weight:600;color:#605E5C;'
+    infoLbl.textContent='Information'
+    const infoDiv=document.createElement('div')
+    infoDiv.style.cssText='white-space:pre-wrap;font-size:11px;font-family:inherit;line-height:1.5;color:#323130;background:#F3F2F1;border:1px solid #EDEBE9;border-radius:2px;padding:10px;flex-shrink:0;'
+    infoDiv.textContent=information
+    body.appendChild(infoLbl);body.appendChild(infoDiv)
+  }
+  const pmtLbl=document.createElement('div')
+  pmtLbl.style.cssText='font-size:11px;font-weight:600;color:#605E5C;'
+  pmtLbl.textContent='Prompt'
   const ta=document.createElement('textarea')
   ta.value=text;ta.readOnly=true
-  ta.style.cssText='width:100%;height:100%;min-height:420px;box-sizing:border-box;font-family:Consolas,monospace;font-size:11px;line-height:1.5;border:1px solid #EDEBE9;padding:10px;resize:none;color:#323130;outline:none;'
-  body.appendChild(ta);card.appendChild(hdr);card.appendChild(body)
+  ta.style.cssText='width:100%;flex:1;min-height:300px;box-sizing:border-box;font-family:Consolas,monospace;font-size:11px;line-height:1.5;border:1px solid #EDEBE9;padding:10px;resize:none;color:#323130;outline:none;'
+  body.appendChild(pmtLbl);body.appendChild(ta);card.appendChild(hdr);card.appendChild(body)
   overlay.appendChild(card);document.body.appendChild(overlay)
-  ta.focus();ta.select()
+  ta.scrollTop=0
   document.getElementById('joule-copy-btn').onclick=async()=>{
     try{
       await navigator.clipboard.writeText(text)

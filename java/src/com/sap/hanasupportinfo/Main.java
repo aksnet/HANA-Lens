@@ -1,7 +1,9 @@
 package com.sap.hanasupportinfo;
 
 import java.awt.Desktop;
+import java.net.BindException;
 import java.net.URI;
+import javax.swing.JOptionPane;
 
 public class Main {
 
@@ -32,9 +34,23 @@ public class Main {
             // Keep JVM alive (server thread pool threads are non-daemon)
             Runtime.getRuntime().addShutdownHook(new Thread(server::stop));
 
-        } catch (Exception e) {
+        } catch (BindException e) {
+            boolean isMac = System.getProperty("os.name", "").toLowerCase().contains("mac");
+            String findCmd  = isMac ? "lsof -i :" + port          : "netstat -ano | findstr :" + port;
+            String killCmd  = isMac ? "kill <PID>"                 : "taskkill /PID <PID> /F";
+            String msg = "Port " + port + " is already in use.\n\n"
+                       + "Another HANA-Lens instance may still be running.\n"
+                       + "Close it first, then start again.\n\n"
+                       + "To find the process:\n  " + findCmd + "\n\n"
+                       + "To stop it:\n  " + killCmd;
             System.err.println("Failed to start HANA-Lens: " + e.getMessage());
+            JOptionPane.showMessageDialog(null, msg, "HANA-Lens — Port in use", JOptionPane.ERROR_MESSAGE);
+            System.exit(1);
+        } catch (Exception e) {
+            String msg = "Failed to start HANA-Lens:\n" + e.getMessage();
+            System.err.println(msg);
             e.printStackTrace();
+            JOptionPane.showMessageDialog(null, msg, "HANA-Lens — Startup error", JOptionPane.ERROR_MESSAGE);
             System.exit(1);
         }
     }
