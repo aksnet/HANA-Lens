@@ -9544,8 +9544,12 @@ async function hsiRenderExplorerContent(container, dirHandle, sid){
       if(ad!==bd) return ad?-1:1
       return a.name.localeCompare(b.name)
     })
-    if(!items.length){ container.innerHTML='<div class="not-found-msg"><span class="nf-icon">📂</span><span>Empty folder.</span></div>'; return }
-    const parts = []
+    const folderPath = dirHandle._path || ''
+    const toolbarHtml = (folderPath && window.__TAURI__)
+      ? `<div style="padding:4px 10px;background:#F3F2F1;border-bottom:1px solid #EDEBE9;display:flex;align-items:center;gap:8px;flex-shrink:0;"><button data-path="${escHtml(folderPath)}" onclick="openFolderInExplorer(this.dataset.path)" style="padding:3px 10px;background:#0078D4;color:#fff;border:none;border-radius:2px;cursor:pointer;font-size:11px;font-family:inherit;white-space:nowrap;">📂 Open folder</button></div>`
+      : ''
+    if(!items.length){ container.innerHTML=toolbarHtml+'<div class="not-found-msg"><span class="nf-icon">📂</span><span>Empty folder.</span></div>'; return }
+    const parts = [toolbarHtml].filter(Boolean)
     for(const item of items){
       if(item.handle.kind === 'directory'){
         parts.push(`<div class="lcm-section-hdr">📁 ${escHtml(item.name)}</div>`)
