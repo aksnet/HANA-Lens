@@ -80,13 +80,10 @@ public class HanaLensServer {
         String body = readBody(ex);
         Map<String, Object> args = Json.parseObject(body);
 
-        // Stream large file-range reads directly to avoid Json.stringify OOM on large Strings.
-        // read_text_file uses the standard dispatch path (HSI/NETTEST files are small).
-        if (command.equals("read_file_range")) {
-            streamTextResponse(ex, command, args);
-            return;
-        }
-
+        // read_file_range goes through the standard dispatch → sendJson path (fixed Content-Length).
+        // Previously used streamTextResponse (chunked transfer), but com.sun.net.httpserver delivers
+        // zero-byte bodies with chunked encoding in some JVM versions, causing invoke() to return null.
+        // CHUNK size in _hsiExplOpenInline is 2 MB, so sendJson memory usage is acceptable.
         try {
             String response = dispatch(command, args);
             sendJson(ex, 200, response != null ? response : "null");
