@@ -1,5 +1,5 @@
 // PLACEHOLDER - PART 1: PARSER
-const APP_VERSION = '2026_12_16_03'
+const APP_VERSION = '2026_12_16_04'
 const MACHINE_KEYS = new Set(['async_io_limit','build_version','clocksource.current_clocksource','cpu_clock','cpu_cores','cpu_flags','cpu_manufacturer','cpu_model','cpu_sockets','cpu_summary','cpu_threads','hw_manufacturer','hw_model','kernel.numa_balancing','kernel.shmall','kernel.shmmax','kernel.shmmni','kernel.transparent_hugepage.enabled','mem_phys','mem_swap','memory_map_area_limit','open_file_limit','os_cpe_name','os_kernel_version','os_name','os_ppms_name','os_rlimit_nofile','os_user','platform','sap_retrieval_path','sap_retrieval_path_shared','sid','sapsystem','start_time','timezone_base_name','timezone_dst_name','timezone_name','timezone_offset','timezone_tz_name','topology_mem_info','topology_mem_type'])
 const NETWORK_KEYS = new Set(['net_domain','net_hostnames','net_ip_addresses','net_nameserver_bindings','net_port_ephemeral_max_count','net_port_ranges','net_port_unreserved_ranges','net_publicname','net_publicports','net_realhostname','net.core.somaxconn','net.ipv4.tcp_max_syn_backlog','net.ipv4.tcp_rmem','net.ipv4.tcp_syn_retries','net.ipv4.tcp_timestamps','net.ipv4.tcp_tw_recycle','net.ipv4.tcp_tw_reuse','net.ipv4.tcp_window_scaling','net.ipv4.tcp_wmem'])
 
@@ -2013,7 +2013,7 @@ const HANA_INI_FILES=['global.ini','indexserver.ini','nameserver.ini','daemon.in
   'backint.ini','traceanalyzer.ini','hdbalert.ini','auditlog.ini','inifile_checker.ini']
 let activeFsidId = null     // id of the currently viewed session
 let activePanel  = null     // 'topology' | 'versionhistory' | ... for the active session
-window._hanaLensSettings = { navColorGroups: [], recentPaths: [], bookmarkPaths: [], customFilters: [], filesystemReference: '', reports: [], documents: [], aiPrompts: [], traceInitLoadMB: 100, rteDumpMaxMB: 100 }
+window._hanaLensSettings = { navColorGroups: [], recentPaths: [], bookmarkPaths: [], customFilters: [], filesystemReference: '', reports: [], documents: [], aiPrompts: [], traceInitLoadMB: 100, rteDumpMaxMB: 100, messagesInitLoadMB: 10 }
 window._hsiNavCounts = {}
 let traceExplState = null   // {sid, serverIdx, stack:[{name,handle}], entries:[...]}
 let _lastPickedHandle = null  // last FileSystemHandle used in any picker — passed as startIn
@@ -3575,6 +3575,8 @@ function showSettingsPanel(activeSection){
   }
   llSec.appendChild(_llRow('Trace file — initial load',
     '(first chunk loaded when opening a trace file)','traceInitLoadMB',10,500,10))
+  llSec.appendChild(_llRow('OS Messages file — chunk size',
+    '(chunk loaded per step when opening messages / syslog files)','messagesInitLoadMB',1,500,1))
   llSec.appendChild(_llRow('Trace & dump file limit',
     '(report trace files above this are preloaded automatically; runtime dump files above this are skipped in global search)','rteDumpMaxMB',10,500,10))
   sectionEls['load-limits']=llSec
@@ -8993,7 +8995,7 @@ async function hsiLoadRteDumpsFromDir(idx){
 
 // Inline file viewer — keeps the HSI panel (sub-tab bar) intact
 async function _hsiExplOpenInline(contentArea, fileHandle, backFn){
-  const MAX_DIRECT = (window._hanaLensSettings?.traceInitLoadMB || 100) * 1024 * 1024
+  const MAX_DIRECT = (window._hanaLensSettings?.messagesInitLoadMB || 10) * 1024 * 1024
   const CHUNK = MAX_DIRECT
   const filePath = fileHandle._path
   const fileSize = fileHandle._meta?.size ?? 0
@@ -9007,13 +9009,14 @@ async function _hsiExplOpenInline(contentArea, fileHandle, backFn){
     if(largeMode){
       const raw = await invoke('read_file_range',{path:filePath,offset:0,length:CHUNK})
       const cut = raw.lastIndexOf('\n'); txt = cut>0 ? raw.slice(0,cut+1) : raw
-      loadedOffset = CHUNK
+      loadedOffset = cut > 0 ? cut + 1 : raw.length
     } else {
       const f = await fileHandle.getFile(); txt = await f.text()
       loadedOffset = fileSize
     }
 
     let lines = txt.split('\n')
+    if(lines.length && lines[lines.length-1] === '') lines.pop()
     const wrapper = document.createElement('div')
     wrapper.style.cssText = 'display:flex;flex-direction:column;height:100%;'
 
@@ -9132,9 +9135,10 @@ async function _hsiExplOpenInline(contentArea, fileHandle, backFn){
         try{
           const raw = await invoke('read_file_range',{path:filePath,offset:loadedOffset,length:CHUNK})
           const cut = raw.lastIndexOf('\n'); const chunk = cut>0 ? raw.slice(0,cut+1) : raw
-          loadedOffset += CHUNK
+          loadedOffset += cut > 0 ? cut + 1 : raw.length
           if(loadedOffset > fileSize) loadedOffset = fileSize
           const newLines = chunk.split('\n')
+          if(newLines.length && newLines[newLines.length-1] === '') newLines.pop()
           lines = lines.concat(newLines)
           // Update lastTs bound and re-apply filter with new lines
           for(let i=lines.length-1;i>=0;i--){ const ts=traceExtractTimestamp(lines[i]); if(ts){lastTs=ts;break} }
