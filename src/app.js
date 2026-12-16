@@ -1,5 +1,5 @@
 // PLACEHOLDER - PART 1: PARSER
-const APP_VERSION = '2026_12_11_01'
+const APP_VERSION = '2026_12_16_01'
 const MACHINE_KEYS = new Set(['async_io_limit','build_version','clocksource.current_clocksource','cpu_clock','cpu_cores','cpu_flags','cpu_manufacturer','cpu_model','cpu_sockets','cpu_summary','cpu_threads','hw_manufacturer','hw_model','kernel.numa_balancing','kernel.shmall','kernel.shmmax','kernel.shmmni','kernel.transparent_hugepage.enabled','mem_phys','mem_swap','memory_map_area_limit','open_file_limit','os_cpe_name','os_kernel_version','os_name','os_ppms_name','os_rlimit_nofile','os_user','platform','sap_retrieval_path','sap_retrieval_path_shared','sid','sapsystem','start_time','timezone_base_name','timezone_dst_name','timezone_name','timezone_offset','timezone_tz_name','topology_mem_info','topology_mem_type'])
 const NETWORK_KEYS = new Set(['net_domain','net_hostnames','net_ip_addresses','net_nameserver_bindings','net_port_ephemeral_max_count','net_port_ranges','net_port_unreserved_ranges','net_publicname','net_publicports','net_realhostname','net.core.somaxconn','net.ipv4.tcp_max_syn_backlog','net.ipv4.tcp_rmem','net.ipv4.tcp_syn_retries','net.ipv4.tcp_timestamps','net.ipv4.tcp_tw_recycle','net.ipv4.tcp_tw_reuse','net.ipv4.tcp_window_scaling','net.ipv4.tcp_wmem'])
 
@@ -5283,6 +5283,26 @@ function _buildChipInput(wrapperEl,onChange){
     del.style.cssText='cursor:pointer;opacity:.6;font-size:10px;margin-left:4px;line-height:1;flex-shrink:0;'
     del.onmousedown=e=>{e.preventDefault();e.stopPropagation();_terms.splice(i,1);_renderChips();onChange?.(getValue())}
     chip.appendChild(lbl);chip.appendChild(del)
+    chip.addEventListener('dblclick',e=>{
+      e.preventDefault();e.stopPropagation()
+      const editInp=document.createElement('input')
+      editInp.type='text';editInp.value=t.text
+      editInp.style.cssText=`border:none;outline:2px solid #0078D4;border-radius:3px;font-size:11px;font-family:inherit;background:${bg};color:${fg};padding:1px 7px;min-width:60px;width:${Math.max(60,t.text.length*8)}px;`
+      chip.replaceWith(editInp);editInp.focus();editInp.select()
+      let _done=false
+      const _commit=()=>{
+        if(_done)return;_done=true
+        const v=editInp.value.trim().replace(/;/g,'').trim()
+        if(v)_terms[i]={..._terms[i],text:v};else _terms.splice(i,1)
+        _renderChips();onChange?.(getValue())
+      }
+      const _cancel=()=>{if(_done)return;_done=true;_renderChips()}
+      editInp.addEventListener('keydown',ev=>{
+        if(ev.key==='Enter'||ev.key===';'||ev.key==='Tab'){ev.preventDefault();_commit()}
+        else if(ev.key==='Escape'){ev.preventDefault();_cancel()}
+      })
+      editInp.addEventListener('blur',_commit)
+    })
     chip.addEventListener('contextmenu',e=>{
       e.preventDefault();e.stopPropagation()
       _showTermColorPicker(chip,t.text,t.bg,t.fg,(newBg,newFg)=>{
