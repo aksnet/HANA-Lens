@@ -1,5 +1,5 @@
 // PLACEHOLDER - PART 1: PARSER
-const APP_VERSION = '2026_12_16_05'
+const APP_VERSION = '2026_12_16_06'
 const MACHINE_KEYS = new Set(['async_io_limit','build_version','clocksource.current_clocksource','cpu_clock','cpu_cores','cpu_flags','cpu_manufacturer','cpu_model','cpu_sockets','cpu_summary','cpu_threads','hw_manufacturer','hw_model','kernel.numa_balancing','kernel.shmall','kernel.shmmax','kernel.shmmni','kernel.transparent_hugepage.enabled','mem_phys','mem_swap','memory_map_area_limit','open_file_limit','os_cpe_name','os_kernel_version','os_name','os_ppms_name','os_rlimit_nofile','os_user','platform','sap_retrieval_path','sap_retrieval_path_shared','sid','sapsystem','start_time','timezone_base_name','timezone_dst_name','timezone_name','timezone_offset','timezone_tz_name','topology_mem_info','topology_mem_type'])
 const NETWORK_KEYS = new Set(['net_domain','net_hostnames','net_ip_addresses','net_nameserver_bindings','net_port_ephemeral_max_count','net_port_ranges','net_port_unreserved_ranges','net_publicname','net_publicports','net_realhostname','net.core.somaxconn','net.ipv4.tcp_max_syn_backlog','net.ipv4.tcp_rmem','net.ipv4.tcp_syn_retries','net.ipv4.tcp_timestamps','net.ipv4.tcp_tw_recycle','net.ipv4.tcp_tw_reuse','net.ipv4.tcp_window_scaling','net.ipv4.tcp_wmem'])
 
@@ -5613,17 +5613,33 @@ function _addSelectionConstraint(list,wrapper){
 let _simpleSelCleanup = null
 function _attachCtrlRowSelect(rowContainer, getText) {
   if (_simpleSelCleanup) { _simpleSelCleanup(); _simpleSelCleanup = null }
-  let _selLo = null, _selHi = null, _dragStart = null
+  let _ranges = []        // committed [{lo,hi}] — accumulate across drags
+  let _curDrag = null     // in-progress drag {lo,hi}, not yet committed
+  let _dragStart = null
 
+  function _mergeRanges(arr) {
+    if (!arr.length) return []
+    const s = [...arr].sort((a,b) => a.lo - b.lo)
+    const r = [{lo:s[0].lo, hi:s[0].hi}]
+    for (let i = 1; i < s.length; i++) {
+      const l = r[r.length-1]
+      if (s[i].lo <= l.hi + 1) l.hi = Math.max(l.hi, s[i].hi)
+      else r.push({lo:s[i].lo, hi:s[i].hi})
+    }
+    return r
+  }
   function _rowFromEvent(e) {
     let el = e.target
     while (el && el.parentElement !== rowContainer) el = el.parentElement
     return (el && el.parentElement === rowContainer) ? el : null
   }
+  function _allRanges() { return _curDrag ? [..._ranges, _curDrag] : _ranges }
+  function _inRange(idx) { return _allRanges().some(r => idx >= r.lo && idx <= r.hi) }
   function _applyHighlight() {
     for (let el = rowContainer.firstElementChild; el; el = el.nextElementSibling) {
+      if (el.style.display === 'none') continue
       const idx = el._rowIdx ?? -1
-      el.style.background = (_selLo !== null && idx >= _selLo && idx <= _selHi) ? 'rgba(0,120,212,0.12)' : ''
+      el.style.background = _inRange(idx) ? 'rgba(0,120,212,0.12)' : ''
     }
     _updateBadge()
   }
@@ -5634,17 +5650,19 @@ function _attachCtrlRowSelect(rowContainer, getText) {
       badge.style.cssText = 'display:none;position:fixed;bottom:20px;right:20px;z-index:9999;background:#0078D4;color:#fff;font-size:11px;padding:6px 14px;border-radius:3px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2);user-select:none;'
       badge.title = 'Click to copy · Esc to clear'; badge.onclick = _doCopy; document.body.appendChild(badge)
     }
-    if (_selLo !== null) {
-      const n = _selHi - _selLo + 1
+    const ar = _allRanges()
+    if (ar.length) {
+      const n = ar.reduce((s,r) => s + r.hi - r.lo + 1, 0)
       badge.style.display = 'block'; badge.textContent = `📋 ${n} line${n > 1 ? 's' : ''} selected · Ctrl+C · Esc`
     } else { badge.style.display = 'none' }
   }
   async function _doCopy() {
-    if (_selLo === null) return
+    if (!_ranges.length) return
     const texts = []
     for (let el = rowContainer.firstElementChild; el; el = el.nextElementSibling) {
+      if (el.style.display === 'none') continue   // skip hidden rows (e.g. toggleAvailOk)
       const idx = el._rowIdx ?? -1
-      if (idx >= _selLo && idx <= _selHi) texts.push(getText(el))
+      if (_inRange(idx)) texts.push(getText(el))
     }
     if (!texts.length) return
     try {
@@ -5658,19 +5676,23 @@ function _attachCtrlRowSelect(rowContainer, getText) {
     const el = _rowFromEvent(e); if (!el) return
     e.preventDefault()
     _dragStart = el._rowIdx ?? -1; if (_dragStart < 0) return
-    _selLo = _dragStart; _selHi = _dragStart; _applyHighlight()
+    _curDrag = {lo:_dragStart, hi:_dragStart}; _applyHighlight()
   }
   const onMM = e => {
     if (!(e.buttons & 1) || _dragStart === null) return
-    if (!e.ctrlKey) { _dragStart = null; return }
+    if (!e.ctrlKey) { _dragStart = null; _curDrag = null; _applyHighlight(); return }
     const el = _rowFromEvent(e); if (!el) return
     const idx = el._rowIdx ?? -1; if (idx < 0) return
-    _selLo = Math.min(_dragStart, idx); _selHi = Math.max(_dragStart, idx); _applyHighlight()
+    _curDrag = {lo:Math.min(_dragStart, idx), hi:Math.max(_dragStart, idx)}; _applyHighlight()
   }
-  const onMU = () => { _dragStart = null }
+  const onMU = () => {
+    if (_dragStart === null) return
+    if (_curDrag) _ranges = _mergeRanges([..._ranges, _curDrag])
+    _dragStart = null; _curDrag = null; _applyHighlight()
+  }
   const onKD = async e => {
-    if (e.key === 'c' && e.ctrlKey && _selLo !== null) { e.preventDefault(); await _doCopy() }
-    else if (e.key === 'Escape') { _selLo = null; _selHi = null; _dragStart = null; _applyHighlight() }
+    if (e.key === 'c' && e.ctrlKey && _ranges.length) { e.preventDefault(); await _doCopy() }
+    else if (e.key === 'Escape') { _ranges = []; _curDrag = null; _dragStart = null; _applyHighlight() }
   }
   rowContainer.addEventListener('mousedown', onMD)
   document.addEventListener('mousemove', onMM)
