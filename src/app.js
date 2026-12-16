@@ -1,5 +1,5 @@
 // PLACEHOLDER - PART 1: PARSER
-const APP_VERSION = '2026_12_16_02'
+const APP_VERSION = '2026_12_16_03'
 const MACHINE_KEYS = new Set(['async_io_limit','build_version','clocksource.current_clocksource','cpu_clock','cpu_cores','cpu_flags','cpu_manufacturer','cpu_model','cpu_sockets','cpu_summary','cpu_threads','hw_manufacturer','hw_model','kernel.numa_balancing','kernel.shmall','kernel.shmmax','kernel.shmmni','kernel.transparent_hugepage.enabled','mem_phys','mem_swap','memory_map_area_limit','open_file_limit','os_cpe_name','os_kernel_version','os_name','os_ppms_name','os_rlimit_nofile','os_user','platform','sap_retrieval_path','sap_retrieval_path_shared','sid','sapsystem','start_time','timezone_base_name','timezone_dst_name','timezone_name','timezone_offset','timezone_tz_name','topology_mem_info','topology_mem_type'])
 const NETWORK_KEYS = new Set(['net_domain','net_hostnames','net_ip_addresses','net_nameserver_bindings','net_port_ephemeral_max_count','net_port_ranges','net_port_unreserved_ranges','net_publicname','net_publicports','net_realhostname','net.core.somaxconn','net.ipv4.tcp_max_syn_backlog','net.ipv4.tcp_rmem','net.ipv4.tcp_syn_retries','net.ipv4.tcp_timestamps','net.ipv4.tcp_tw_recycle','net.ipv4.tcp_tw_reuse','net.ipv4.tcp_window_scaling','net.ipv4.tcp_wmem'])
 
@@ -8993,8 +8993,8 @@ async function hsiLoadRteDumpsFromDir(idx){
 
 // Inline file viewer — keeps the HSI panel (sub-tab bar) intact
 async function _hsiExplOpenInline(contentArea, fileHandle, backFn){
-  const CHUNK = 2 * 1024 * 1024
-  const MAX_DIRECT = 10 * 1024 * 1024
+  const MAX_DIRECT = (window._hanaLensSettings?.traceInitLoadMB || 100) * 1024 * 1024
+  const CHUNK = MAX_DIRECT
   const filePath = fileHandle._path
   const fileSize = fileHandle._meta?.size ?? 0
   const largeMode = fileSize > MAX_DIRECT && filePath && window.__TAURI__
@@ -9070,7 +9070,8 @@ async function _hsiExplOpenInline(contentArea, fileHandle, backFn){
         if(termFilterOnly && !termHit) return
         if(!termHit && termTexts.length && fromNorm===null && toNorm===null) return
         shown++
-        const row = document.createElement('div'); row.className = 'trace-line'
+        const row = document.createElement('div')
+        row.style.cssText = 'display:flex;font-family:Consolas,monospace;font-size:11px;line-height:15px;min-height:15px;'
         let dispLine = escHtml(line)
         if(terms.length){
           // highlight matched terms
@@ -9083,7 +9084,7 @@ async function _hsiExplOpenInline(contentArea, fileHandle, backFn){
               m=>`<mark style="background:${bg};color:${fg};">${m}</mark>`)
           }
         }
-        row.innerHTML = `<span class="trace-ln">${i+1}</span><span class="trace-text">${dispLine}</span>`
+        row.innerHTML = `<span style="flex-shrink:0;min-width:3.5em;text-align:right;padding:0 8px 0 4px;color:#A19F9D;background:#F3F2F1;border-right:1px solid #EDEBE9;user-select:none;">${i+1}</span><span style="flex:1;padding:0 10px;white-space:pre;">${dispLine}</span>`
         traceList.appendChild(row)
       })
       fh.setInfo(shown < lines.length ? `${shown} / ${lines.length} lines` : `${lines.length} lines`)
