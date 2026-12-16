@@ -1,5 +1,5 @@
 // PLACEHOLDER - PART 1: PARSER
-const APP_VERSION = '2026_12_16_04'
+const APP_VERSION = '2026_12_16_05'
 const MACHINE_KEYS = new Set(['async_io_limit','build_version','clocksource.current_clocksource','cpu_clock','cpu_cores','cpu_flags','cpu_manufacturer','cpu_model','cpu_sockets','cpu_summary','cpu_threads','hw_manufacturer','hw_model','kernel.numa_balancing','kernel.shmall','kernel.shmmax','kernel.shmmni','kernel.transparent_hugepage.enabled','mem_phys','mem_swap','memory_map_area_limit','open_file_limit','os_cpe_name','os_kernel_version','os_name','os_ppms_name','os_rlimit_nofile','os_user','platform','sap_retrieval_path','sap_retrieval_path_shared','sid','sapsystem','start_time','timezone_base_name','timezone_dst_name','timezone_name','timezone_offset','timezone_tz_name','topology_mem_info','topology_mem_type'])
 const NETWORK_KEYS = new Set(['net_domain','net_hostnames','net_ip_addresses','net_nameserver_bindings','net_port_ephemeral_max_count','net_port_ranges','net_port_unreserved_ranges','net_publicname','net_publicports','net_realhostname','net.core.somaxconn','net.ipv4.tcp_max_syn_backlog','net.ipv4.tcp_rmem','net.ipv4.tcp_syn_retries','net.ipv4.tcp_timestamps','net.ipv4.tcp_tw_recycle','net.ipv4.tcp_tw_reuse','net.ipv4.tcp_window_scaling','net.ipv4.tcp_wmem'])
 
@@ -2799,6 +2799,7 @@ async function saveSettingsFull(statusEl){
 function showSettingsPanel(activeSection){
   // clean up any active trace ctrl-selection when opening settings
   document.getElementById('trace-file-wrap')?._ctrlSelCleanup?.()
+  _simpleSelCleanup?.()
   document.getElementById('empty').style.display='none'
   document.querySelectorAll('.content-panel').forEach(p=>{p.classList.remove('active');p.style.display=''})
   const panel=document.getElementById('panel-settings')
@@ -3908,6 +3909,7 @@ function buildFsidGroup(s){
 function activateNavItem(sid,panelKey){
   // clean up any active trace ctrl-selection when navigating away
   document.getElementById('trace-file-wrap')?._ctrlSelCleanup?.()
+  _simpleSelCleanup?.()
   // Save trace explorer scroll position — only when trace explorer is the active panel
   if(activePanel==='traceexplorer' && traceExplState && traceExplState.sid===activeFsidId){
     const list=document.querySelector('#panel-traceexplorer .trace-list')
@@ -4104,6 +4106,7 @@ function fsidCtxRemove(){
 async function activateNav(clickedItem,panelKey){
   // clean up any active trace ctrl-selection when leaving trace panel
   document.getElementById('trace-file-wrap')?._ctrlSelCleanup?.()
+  _simpleSelCleanup?.()
   // hide HSI panel when switching to a regular FSID panel
   const hsiPanel=document.getElementById('panel-hsi')
   if(hsiPanel){hsiPanel.style.display='none';hsiPanel.classList.remove('active')}
@@ -4235,6 +4238,8 @@ async function activateNav(clickedItem,panelKey){
       try{
         const file=await handle.getFile()
         contentDiv.innerHTML=renderAvailability(await file.text(),hostName,file.name)
+        const tbody=contentDiv.querySelector('tbody')
+        if(tbody){let ri=0;for(const tr of tbody.children){tr._rowIdx=ri;tr._origLine=tr.dataset.origLine||'';ri++};_attachCtrlRowSelect(tbody,el=>el._origLine||'')}
       }catch(e){contentDiv.innerHTML=`<div class="not-found-msg"><span class="nf-icon">⚠️</span><span>Error: ${escHtml(String(e))}</span></div>`}
     }
     s.availabilityHandles.forEach(({hostName},idx)=>{
@@ -5602,6 +5607,86 @@ function _addSelectionConstraint(list,wrapper){
   wrapper._selCleanup=()=>{_selPre=null;document.removeEventListener('mousemove',onMove)}
 }
 
+// ── Simple Ctrl+drag row selection — shared by messages viewer + availability ─
+// Requires each selectable row element to have _rowIdx (int) and _origLine (str)
+// set before calling. Returns cleanup(); also auto-cleans prior instance.
+let _simpleSelCleanup = null
+function _attachCtrlRowSelect(rowContainer, getText) {
+  if (_simpleSelCleanup) { _simpleSelCleanup(); _simpleSelCleanup = null }
+  let _selLo = null, _selHi = null, _dragStart = null
+
+  function _rowFromEvent(e) {
+    let el = e.target
+    while (el && el.parentElement !== rowContainer) el = el.parentElement
+    return (el && el.parentElement === rowContainer) ? el : null
+  }
+  function _applyHighlight() {
+    for (let el = rowContainer.firstElementChild; el; el = el.nextElementSibling) {
+      const idx = el._rowIdx ?? -1
+      el.style.background = (_selLo !== null && idx >= _selLo && idx <= _selHi) ? 'rgba(0,120,212,0.12)' : ''
+    }
+    _updateBadge()
+  }
+  function _updateBadge() {
+    let badge = document.getElementById('_tcs-badge')
+    if (!badge) {
+      badge = document.createElement('div'); badge.id = '_tcs-badge'
+      badge.style.cssText = 'display:none;position:fixed;bottom:20px;right:20px;z-index:9999;background:#0078D4;color:#fff;font-size:11px;padding:6px 14px;border-radius:3px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2);user-select:none;'
+      badge.title = 'Click to copy · Esc to clear'; badge.onclick = _doCopy; document.body.appendChild(badge)
+    }
+    if (_selLo !== null) {
+      const n = _selHi - _selLo + 1
+      badge.style.display = 'block'; badge.textContent = `📋 ${n} line${n > 1 ? 's' : ''} selected · Ctrl+C · Esc`
+    } else { badge.style.display = 'none' }
+  }
+  async function _doCopy() {
+    if (_selLo === null) return
+    const texts = []
+    for (let el = rowContainer.firstElementChild; el; el = el.nextElementSibling) {
+      const idx = el._rowIdx ?? -1
+      if (idx >= _selLo && idx <= _selHi) texts.push(getText(el))
+    }
+    if (!texts.length) return
+    try {
+      await navigator.clipboard.writeText(texts.join('\n'))
+      const badge = document.getElementById('_tcs-badge')
+      if (badge) { const o = badge.textContent; badge.textContent = '✓ Copied!'; badge.style.background = '#107C10'; setTimeout(() => { badge.textContent = o; badge.style.background = '#0078D4' }, 1200) }
+    } catch (e) { alert('Copy to clipboard failed.') }
+  }
+  const onMD = e => {
+    if (!e.ctrlKey || e.button !== 0) return
+    const el = _rowFromEvent(e); if (!el) return
+    e.preventDefault()
+    _dragStart = el._rowIdx ?? -1; if (_dragStart < 0) return
+    _selLo = _dragStart; _selHi = _dragStart; _applyHighlight()
+  }
+  const onMM = e => {
+    if (!(e.buttons & 1) || _dragStart === null) return
+    if (!e.ctrlKey) { _dragStart = null; return }
+    const el = _rowFromEvent(e); if (!el) return
+    const idx = el._rowIdx ?? -1; if (idx < 0) return
+    _selLo = Math.min(_dragStart, idx); _selHi = Math.max(_dragStart, idx); _applyHighlight()
+  }
+  const onMU = () => { _dragStart = null }
+  const onKD = async e => {
+    if (e.key === 'c' && e.ctrlKey && _selLo !== null) { e.preventDefault(); await _doCopy() }
+    else if (e.key === 'Escape') { _selLo = null; _selHi = null; _dragStart = null; _applyHighlight() }
+  }
+  rowContainer.addEventListener('mousedown', onMD)
+  document.addEventListener('mousemove', onMM)
+  document.addEventListener('mouseup', onMU)
+  document.addEventListener('keydown', onKD)
+  _simpleSelCleanup = () => {
+    rowContainer.removeEventListener('mousedown', onMD)
+    document.removeEventListener('mousemove', onMM)
+    document.removeEventListener('mouseup', onMU)
+    document.removeEventListener('keydown', onKD)
+    document.getElementById('_tcs-badge')?.remove()
+    _simpleSelCleanup = null
+  }
+  return _simpleSelCleanup
+}
+
 function _addCtrlMultiSel(list,wrapper,vf){
   if(!vf._ctrlSelRanges)vf._ctrlSelRanges=[]
   // Fixed overlay in document.body — avoids position:sticky unreliability inside
@@ -6421,13 +6506,15 @@ function renderAvailability(text,hostName,filename){
   <thead style="position:sticky;top:0;z-index:5;"><tr>`
   for(const h of headers) html+=`<th>${escHtml(h)}</th>`
   html+=`</tr></thead><tbody id="${tbodyId}">`
+  let _rowJ = 0
   for(const row of rows){
     const evtName=(row[COL['event_name']]||'').toLowerCase()
     const sysStatus=(row[COL['system_status']]||'').toLowerCase()
     const hostStatus=(row[COL['host_status']]||'').toLowerCase()
     const isPing=evtName==='ping'
     const isHideable=isPing&&sysStatus==='ok'&&hostStatus==='ok'
-    html+=`<tr${isHideable?' data-hideable="1"':''}${isPing?' style="opacity:0.45;"':''}>`
+    html+=`<tr data-orig-line="${escHtml(lines[_rowJ+1]||'')}"${isHideable?' data-hideable="1"':''}${isPing?' style="opacity:0.45;"':''}>`
+    _rowJ++
     for(let i=0;i<headers.length;i++){
       const colName=headers[i].trim()
       const val=row[i]??''
@@ -8626,6 +8713,8 @@ async function _renderHanaDbAvailability(contentArea, pFsid, subTabId, sid, tabI
     const loading=contentArea.querySelector(':scope>div:last-child')
     if(loading&&loading.style.color==='rgb(161, 159, 157)')loading.remove()
     contentArea.appendChild(inner)
+    const tbody=inner.querySelector('tbody')
+    if(tbody){let ri=0;for(const tr of tbody.children){tr._rowIdx=ri;tr._origLine=tr.dataset.origLine||'';ri++};_attachCtrlRowSelect(tbody,el=>el._origLine||'')}
   }catch(e){
     contentArea.innerHTML+='<div class="not-found-msg">⚠️ '+escHtml(String(e?.message||e))+'</div>'
   }
@@ -9027,7 +9116,7 @@ async function _hsiExplOpenInline(contentArea, fileHandle, backFn){
     upBtn.innerHTML = '&#8593; ..'
     upBtn.title = 'Back to folder'
     upBtn.style.cssText = 'background:#fff;border:1px solid #EDEBE9;border-radius:2px;color:#323130;cursor:pointer;font-size:12px;padding:2px 8px;'
-    upBtn.onclick = backFn
+    upBtn.onclick = () => { _ctrlSelAlive = false; _simpleSelCleanup?.(); backFn() }
     upBar.appendChild(upBtn)
     const nameSpan = document.createElement('span')
     nameSpan.style.cssText = 'color:#605E5C;font-family:Consolas,monospace;font-size:11px;'
@@ -9057,6 +9146,7 @@ async function _hsiExplOpenInline(contentArea, fileHandle, backFn){
     traceList.className = 'trace-list'
     traceList.style.cssText = 'flex:1;overflow-y:auto;'
 
+    let _ctrlSelAlive = true
     function applyFilter(st){
       _filterState = st||_filterState
       const {filterFrom,filterTo,searchTerms,termFilterOnly} = _filterState
@@ -9065,6 +9155,7 @@ async function _hsiExplOpenInline(contentArea, fileHandle, backFn){
       const terms = (searchTerms||[]).filter(t=>(typeof t==='string'?t:t.text)?.trim())
       const termTexts = terms.map(t=>(typeof t==='string'?t:t.text).toLowerCase().trim())
       let shown = 0; traceList.innerHTML = ''
+      let rowIdx = 0
       lines.forEach((line, i) => {
         const ts = traceExtractTimestamp(line)
         if(fromNorm && ts && ts < fromNorm) return
@@ -9075,6 +9166,7 @@ async function _hsiExplOpenInline(contentArea, fileHandle, backFn){
         shown++
         const row = document.createElement('div')
         row.style.cssText = 'display:flex;font-family:Consolas,monospace;font-size:11px;line-height:15px;min-height:15px;'
+        row._rowIdx = rowIdx++; row._origLine = line
         let dispLine = escHtml(line)
         if(terms.length){
           // highlight matched terms
@@ -9092,6 +9184,7 @@ async function _hsiExplOpenInline(contentArea, fileHandle, backFn){
       })
       fh.setInfo(shown < lines.length ? `${shown} / ${lines.length} lines` : `${lines.length} lines`)
       fh.setFilterBtnActive(!!(filterFrom||filterTo||terms.length||termFilterOnly))
+      if(_ctrlSelAlive) _attachCtrlRowSelect(traceList, el => el._origLine || '')
     }
 
     // ── Filter header (shared module) ─────────────────────────────────────
