@@ -1,5 +1,5 @@
 // PLACEHOLDER - PART 1: PARSER
-const APP_VERSION = '2026_12_16_06'
+const APP_VERSION = '2026_12_16_07'
 const MACHINE_KEYS = new Set(['async_io_limit','build_version','clocksource.current_clocksource','cpu_clock','cpu_cores','cpu_flags','cpu_manufacturer','cpu_model','cpu_sockets','cpu_summary','cpu_threads','hw_manufacturer','hw_model','kernel.numa_balancing','kernel.shmall','kernel.shmmax','kernel.shmmni','kernel.transparent_hugepage.enabled','mem_phys','mem_swap','memory_map_area_limit','open_file_limit','os_cpe_name','os_kernel_version','os_name','os_ppms_name','os_rlimit_nofile','os_user','platform','sap_retrieval_path','sap_retrieval_path_shared','sid','sapsystem','start_time','timezone_base_name','timezone_dst_name','timezone_name','timezone_offset','timezone_tz_name','topology_mem_info','topology_mem_type'])
 const NETWORK_KEYS = new Set(['net_domain','net_hostnames','net_ip_addresses','net_nameserver_bindings','net_port_ephemeral_max_count','net_port_ranges','net_port_unreserved_ranges','net_publicname','net_publicports','net_realhostname','net.core.somaxconn','net.ipv4.tcp_max_syn_backlog','net.ipv4.tcp_rmem','net.ipv4.tcp_syn_retries','net.ipv4.tcp_timestamps','net.ipv4.tcp_tw_recycle','net.ipv4.tcp_tw_reuse','net.ipv4.tcp_window_scaling','net.ipv4.tcp_wmem'])
 
@@ -882,13 +882,18 @@ function parseCrashDumpFilename(fname){
   if(idx===-1)return null
   const left=fname.substring(0,idx)
   const right=fname.substring(idx+11)
+  let serviceName,virtualHost,port
   const usIdx=left.indexOf('_')
-  if(usIdx===-1)return null
-  const serviceName=left.substring(0,usIdx)
-  const hostPort=left.substring(usIdx+1)
-  const dotIdx=hostPort.lastIndexOf('.')
-  const virtualHost=dotIdx>=0?hostPort.substring(0,dotIdx):hostPort
-  const port=dotIdx>=0?hostPort.substring(dotIdx+1):''
+  if(usIdx===-1){
+    // No underscore: e.g. "python.crashdump...." — use whole left as service name
+    serviceName=left; virtualHost=''; port=''
+  } else {
+    serviceName=left.substring(0,usIdx)
+    const hostPort=left.substring(usIdx+1)
+    const dotIdx=hostPort.lastIndexOf('.')
+    virtualHost=dotIdx>=0?hostPort.substring(0,dotIdx):hostPort
+    port=dotIdx>=0?hostPort.substring(dotIdx+1):''
+  }
   const parts=right.split('.')
   const datetime=parts[0]||''
   const seq=parts[1]||''
@@ -1908,7 +1913,7 @@ function renderCrashDumps(dumps,scannedPaths){
     if(d.virtualHost!==lastHost){
       lastHost=d.virtualHost
       html+=`<tr><td colspan="6" style="background:#F3F2F1;color:#605E5C;font-size:11px;font-weight:600;padding:5px 12px;border-top:2px solid #EDEBE9;border-bottom:1px solid #EDEBE9;">
-        🖥️ ${escHtml(d.virtualHost)}
+        🖥️ ${escHtml(d.virtualHost||'—')}
       </td></tr>`
     }
     html+=`<tr style="cursor:pointer;${isIpmm?'opacity:0.65;':''}" onclick="${isIpmm?`alert('Binary crash dump file (.ipmm.trc) — cannot be displayed as text. Use HDBCFS to analyze this file.')`:`crashDumpOpenTab(${d._idx})`}" oncontextmenu="event.preventDefault();showCrashDumpCtxMenu(${d._idx},event.clientX,event.clientY)" title="${isIpmm?'Binary file — right-click to open in HDBCFS':'Click to view file content'}">
